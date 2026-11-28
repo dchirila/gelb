@@ -161,6 +161,9 @@ class OutputEmitMixin:
             for rect_info, is_synth in self._iter_dispatch_rects(info):
                 yield nc_name, info, rect_info, is_synth
 
+    def _gauge_buffer_name(self, vname: str) -> str:
+        return f'gelb_buf_{vname}'
+
     def _emit_gauge_buffer_fill(self, gauge: GaugeBlock_N) -> None:
         # Buffer index order: x fastest (innermost), so 1-D = [g_x],
         # 2-D = [g_y][g_x].
@@ -177,9 +180,9 @@ class OutputEmitMixin:
                     # aligned at runtime, so this is safe without
                     # padding the buffer to a tile multiple.
                     self._emit(f'hn::StoreU({_uname(vname)}, d, '
-                               f'&gelb_buf_{vname}{idx});')
+                               f'&{self._gauge_buffer_name(vname)}{idx});')
                 else:
-                    self._emit(f'gelb_buf_{vname}{idx} = '
+                    self._emit(f'{self._gauge_buffer_name(vname)}{idx} = '
                                f'{_uname(vname)};')
 
     def _emit_gauge_netcdf_write(self, gauge) -> None:

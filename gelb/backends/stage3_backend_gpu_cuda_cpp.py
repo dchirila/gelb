@@ -194,6 +194,8 @@ class CudaCppCodeGenerator(
         # 3D when shared per-block exceeds 48 KB).  Scope checks keep
         # unsupported program shapes on the normal non-tiled path.
         self._cuda_tiled: bool = bool(cuda_tiled)
+        self._cuda_body_context: str | None = None
+        self._cuda_tiling_active: bool = False
 
         # Capture the per-iteration kernel sequence into a
         # ``cudaGraph_t`` once and replay it via ``cudaGraphLaunch``.
@@ -324,6 +326,12 @@ class CudaCppCodeGenerator(
     # AST scanning helpers used by the scope guard
     # ------------------------------------------------------------------
 
+    def _constexpr_array_qualifier(self) -> str:
+        return '__device__ constexpr'
+
+    def _gauge_buffer_name(self, vname: str) -> str:
+        return f'gelb_buf_{vname}_d'
+
     def _emit_implicit_timestep(self) -> str:
         """The implicit ``t`` inside a kernel.
 
@@ -409,7 +417,7 @@ class CudaCppCodeGenerator(
             --- file-scope (self._device_decls) ---
               constexpr int g__nx = ...;
               static constexpr ... g_PI = ...;
-              static constexpr int gelb_dp_pos_*[] = ...;     // deferred constexpr arrays
+              __device__ constexpr int gelb_dp_pos_*[] = ...;     // deferred constexpr arrays
               __device__ double g_<lname>_storage[2][q][...];
               __device__ <type> gelb_buf_<vname>_d[...];
               __global__ void gelb_halo_<lname>_axis_<i>(int buf) { ... }
@@ -470,7 +478,7 @@ class CudaCppCodeGenerator(
         self._emit_curand_init_launch()
         self._emit_simulation_body()
 
-        # Splice the deferred ``static constexpr`` arrays (registered
+        # Splice the deferred device constexpr arrays (registered
         # by ``_register_constexpr_array`` during dot_prod / matmul
         # body emit) at file scope so kernels can reference them.
         # PREPEND, not append: the kernels (already in
@@ -485,35 +493,6 @@ class CudaCppCodeGenerator(
                                + list(self._deferred_constexpr_decls)
                                + [''])
             self._device_decls = constexpr_block + self._device_decls
-
-        # ``static constexpr`` ARRAYS at file scope are HOST-only --
-        # nvcc rejects array reads from ``__global__`` kernels even
-        # with ``--expt-relaxed-constexpr`` because the host symbol
-        # has no device-side storage backing.  Patch only those to
-        # ``__device__ constexpr`` so the data lives in device
-        # memory and kernels can index it.  SCALAR ``static constexpr``
-        # decls are left alone because (a) ``--expt-relaxed-constexpr``
-        # accepts them at device-side use sites, and (b) some user
-        # constants have non-constexpr initializers (e.g.
-        # ``static constexpr double g_DRAG_NL = 0.184 /
-        # std::sqrt(g_K_PERM);`` -- ``std::sqrt`` isn't constexpr in
-        # C++17, so ``__device__ constexpr`` rejects it but
-        # ``static constexpr`` accepts it as a best-effort
-        # initialization).  The array detector splits on ``=`` and
-        # looks for ``[`` in the LHS -- covers both
-        # ``g_W[9] = {...}`` and the deferred ``gelb_dp_pos_1[] =
-        # {...}`` shapes.
-        def _swap_array_constexpr(line: str) -> str:
-            stripped = line.lstrip()
-            if not stripped.startswith('static constexpr'):
-                return line
-            lhs = stripped.split('=', 1)[0]
-            if '[' not in lhs:
-                return line  # scalar -- leave as static constexpr
-            return line.replace('static constexpr',
-                                '__device__ constexpr', 1)
-        self._device_decls = [_swap_array_constexpr(line)
-                              for line in self._device_decls]
 
         # Compose: header prefix (header comment + #include + using),
         # then file-scope decls/kernels, then main().
