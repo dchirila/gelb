@@ -99,11 +99,28 @@ The three generators
    graphs) and ``tiling.py`` (``--cuda-tiled``, ``--cuda-ldg``,
    ``--cuda-stwt``).  Expression and statement emission are inherited,
    so a change in ``highway/expr.py`` reaches the CUDA output.  The
-   class emits no vector body.  It overrides
-   ``_emit_implicit_timestep()``: in a kernel ``t`` reads
-   ``gelb_timestep_d``, the counter on the device that a replayed CUDA
-   graph advances, where ``cpu_highway`` reads the host's
-   ``gelb_timestep``.
+   class emits no vector body.  Five hooks select device operations:
+
+   * ``_emit_implicit_timestep()`` reads ``gelb_timestep_d`` in a kernel,
+     the counter on the device that a replayed CUDA graph advances,
+     where ``cpu_highway`` reads the host's ``gelb_timestep``.
+   * ``_constexpr_array_qualifier()`` places arrays in device storage
+     with ``__device__ constexpr``; scalar constants stay
+     ``static constexpr``.
+   * ``_gauge_buffer_name()`` selects the device buffer for gauge fills.
+     Host declarations and NetCDF writes retain the host buffer names.
+   * ``_emit_scalar_lattice_load()`` reads a structured lattice address
+     from a shared tile, or uses ``__ldg`` for a global read when requested.
+   * ``_emit_scalar_lattice_store()`` uses ``__stwt`` for a global write
+     when requested.
+
+   Tiling and cache hints activate only while emitting a dynamic kernel's
+   block body.  The cooperative tile load and ``__syncthreads()`` precede
+   every early return and run outside that scope.  Initializer, gauge,
+   halo and copy kernels keep ordinary accesses.  A tiled read requires
+   plain axis offsets within one cell, in axis order; any other structured
+   address stays on global storage.  Tiled bodies do not use cache hints.
+   The hook state is restored even if block emission raises.
 
 Shared by more than one generator: :source:`gelb/backends/gauge_outputs.py`
 (the gauge fields of the NetCDF file) and
