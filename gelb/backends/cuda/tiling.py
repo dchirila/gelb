@@ -1,12 +1,12 @@
 """Shared-memory tiling and cache hints for gpu_cuda_cpp.
 
-PMPP-style shared-memory tile loads with body substitution
-(opt-in via --cuda-tiled), applicability checks, and the
-__ldg/__stwt cache-hint rewrites (--cuda-ldg / --cuda-stwt).
+Shared-memory tile loads (opt-in via --cuda-tiled), applicability
+checks, and scalar lattice-access hooks for __ldg/__stwt cache hints.
 """
 
 from __future__ import annotations
 
+from gelb.backends.highway.addressing import AxisOffset, LatticeAddress
 from gelb.backends.highway.common import (
     _lname,
     _TYPE_MAP,
@@ -304,173 +304,29 @@ class CudaTilingEmitMixin:
             self._emit('}')
         self._emit('__syncthreads();')
 
-    def _apply_tile_substitution(self, body_start: int,
-                                  body_end: int) -> None:
-        """Redirect OLD-buffer reads in the captured dyn-kernel body
-        to the shared-memory tile.
+    def _emit_scalar_lattice_load(self, addr: LatticeAddress) -> str:
+        if (self._cuda_body_context == 'dynamic'
+                and addr.buffer == f'{_lname(addr.lattice)}_old'):
+            if self._cuda_tiling_active:
+                if (addr.df is not None and len(addr.coords) == self._d
+                        and all(isinstance(coord, AxisOffset)
+                                and coord.axis == self._axis(i)
+                                and coord.policy == 'plain'
+                                and -1 <= coord.offset <= 1
+                                for i, coord in enumerate(addr.coords))):
+                    subs = ''.join(
+                        f'[threadIdx.{coord.axis}'
+                        + (f' + {1 + coord.offset}' if coord.offset != -1 else '')
+                        + ']' for coord in reversed(addr.coords))
+                    return f's_{addr.lattice}[{addr.df}]{subs}'
+            elif self._cuda_ldg:
+                return f'__ldg(&{addr})'
+        return str(addr)
 
-        For each line in ``[body_start, body_end]``:
-          * walk every ``g_<lname>_storage[g_<lname>_old]<chained
-            subscripts>`` anchor (same bracket-depth walker as
-            ``_apply_cache_hints``);
-          * replace the prefix with ``s_<lname>``;
-          * inside the matched subscripts, substitute
-            ``g_x -> threadIdx.x`` (and ``g_y``, ``g_z`` for higher
-            dims) using word-boundary regex so non-subscript usages
-            of ``g_x`` (e.g. cell-center coord computations) stay
-            untouched.
-
-        OLD-buffer WRITES (rare) and NEW-buffer accesses are left
-        verbatim -- only stencil reads of the old buffer benefit
-        from the shared-memory cache.
-        """
-        if not self._cuda_tiled:
-            return
-        import re
-        anchor_re = re.compile(r'g0_\d+_(\w+)_storage\[g0_\d+_\1_(old|new)\]')
-        word_subs = [
-            (re.compile(r'\bg_x\b'), 'threadIdx.x'),
-            (re.compile(r'\bg_y\b'), 'threadIdx.y'),
-            (re.compile(r'\bg_z\b'), 'threadIdx.z'),
-        ]
-        for j in range(body_start, body_end):
-            line = self._device_decls[j]
-            if 'g0_' not in line:
-                continue
-            self._device_decls[j] = self._tile_substitute_line(
-                line, anchor_re, word_subs)
-
-    def _tile_substitute_line(self, line: str, anchor_re,
-                                word_subs) -> str:
-        """One-line substitution for ``_apply_tile_substitution``."""
-        out_parts = []
-        pos = 0
-        while pos < len(line):
-            m = anchor_re.search(line, pos)
-            if not m:
-                out_parts.append(line[pos:])
-                break
-            lname = m.group(1)
-            buf_kind = m.group(2)
-            out_parts.append(line[pos:m.start()])
-            # Walk subscript chain past the anchor.
-            end = m.end()
-            unbalanced = False
-            while end < len(line) and line[end] == '[':
-                depth = 1
-                end += 1
-                while end < len(line) and depth > 0:
-                    if line[end] == '[':
-                        depth += 1
-                    elif line[end] == ']':
-                        depth -= 1
-                    end += 1
-                if depth != 0:
-                    unbalanced = True
-                    break
-            if unbalanced:
-                # Bail out -- emit verbatim from the anchor to EOL
-                # (this branch shouldn't fire on well-formed emit;
-                # it's belt-and-braces against a future emit change).
-                out_parts.append(line[m.start():])
-                break
-            if buf_kind == 'old':
-                subs = line[m.end():end]
-                for rx, repl in word_subs:
-                    subs = rx.sub(repl, subs)
-                out_parts.append(f's_{lname}{subs}')
-            else:
-                out_parts.append(line[m.start():end])
-            pos = end
-        return ''.join(out_parts)
-
-    def _apply_cache_hints(self, body_start: int, body_end: int) -> None:
-        """Wrap OLD-buffer reads in ``__ldg(&...)`` and convert
-        NEW-buffer writes to ``__stwt(&..., value)`` for the dyn
-        kernel's body lines, when the corresponding flag is on.
-
-        Implementation: walk each line, find every
-        ``g_<lname>_storage[g_<ln>_(old|new)]<subscripts>``
-        anchor, then walk subscripts with bracket-depth counting
-        (handles nested patterns like
-        ``g_f_storage[g_f_old][gelb_opp_EX_EY[gelb_df]][...]``
-        that LDC's bounce-back emit produces).  Determine
-        read-vs-write by peeking at the next non-whitespace char
-        (``=`` followed by non-``=`` => assignment LHS = write).
-        """
-        if not (self._cuda_ldg or self._cuda_stwt):
-            return
-        import re
-
-        anchor_re = re.compile(
-            r'g0_\d+_(\w+)_storage\[g0_\d+_\1_(old|new)\]')
-
-        for j in range(body_start, body_end):
-            line = self._device_decls[j]
-            if ('__ldg' in line) or ('__stwt' in line):
-                continue  # avoid double-wrap on re-applied lines
-            line = self._cache_hint_line(line, anchor_re)
-            self._device_decls[j] = line
-
-    def _cache_hint_line(self, line: str, anchor_re) -> str:
-        """One-line transformation for ``_apply_cache_hints``.
-
-        Walks the line, finds each ``g_<lname>_storage[g_<ln>_old]``
-        or ``[g_<ln>_new]`` anchor, then matches its subscript
-        chain (handles nested brackets), then rewrites read
-        accesses to ``__ldg(&...)`` and write accesses to
-        ``__stwt(&..., expr)`` when the relevant flag is on.
-        """
-        out_parts = []
-        pos = 0
-        while pos < len(line):
-            m = anchor_re.search(line, pos)
-            if not m:
-                out_parts.append(line[pos:])
-                break
-            buf_kind = m.group(2)  # 'old' or 'new'
-            # Append everything before the anchor verbatim.
-            out_parts.append(line[pos:m.start()])
-            # Walk subscript chain after the anchor with balanced-
-            # bracket depth counting.
-            end = m.end()
-            while end < len(line) and line[end] == '[':
-                depth = 1
-                end += 1
-                while end < len(line) and depth > 0:
-                    if line[end] == '[':
-                        depth += 1
-                    elif line[end] == ']':
-                        depth -= 1
-                    end += 1
-                if depth != 0:
-                    # Unbalanced -- give up on this line; emit verbatim.
-                    out_parts.append(line[m.start():])
-                    return ''.join(out_parts)
-            # ``ref`` is the full ``g_X_storage[g_X_buf]<subs>``.
-            ref = line[m.start():end]
-            # Read vs write: peek next non-whitespace char.
-            ws = end
-            while ws < len(line) and line[ws].isspace():
-                ws += 1
-            is_write = (ws < len(line) and line[ws] == '='
-                        and (ws + 1 >= len(line)
-                             or line[ws + 1] != '='))
-            if is_write and buf_kind == 'new' and self._cuda_stwt:
-                # Capture the RHS expression up to the next ``;``.
-                rhs_end = line.find(';', ws + 1)
-                if rhs_end == -1:
-                    out_parts.append(line[m.start():])
-                    pos = len(line)
-                    continue
-                rhs = line[ws + 1:rhs_end].strip()
-                out_parts.append(f'__stwt(&{ref}, {rhs});')
-                pos = rhs_end + 1
-            elif (not is_write) and buf_kind == 'old' and self._cuda_ldg:
-                out_parts.append(f'__ldg(&{ref})')
-                pos = end
-            else:
-                # Read-of-new or write-of-old (rare): leave as-is.
-                out_parts.append(ref)
-                pos = end
-        return ''.join(out_parts)
+    def _emit_scalar_lattice_store(self, addr: LatticeAddress, rhs_code: str) -> None:
+        if (self._cuda_body_context == 'dynamic' and not self._cuda_tiling_active
+                and self._cuda_stwt
+                and addr.buffer == f'{_lname(addr.lattice)}_new'):
+            self._emit(f'__stwt(&{addr}, {rhs_code});')
+        else:
+            super()._emit_scalar_lattice_store(addr, rhs_code)

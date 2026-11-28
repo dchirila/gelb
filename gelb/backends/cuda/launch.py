@@ -264,10 +264,9 @@ class CudaLaunchEmitMixin:
             self._emit('CUDA_CHECK(cudaGetLastError());')
         for nc_name, info, rect_info, _ in self._iter_gauge_dispatch_rects():
             gblock = self._find_block(self.ast.gauges, info.gauge)
-            gauge_outputs = [decl.name.name for decl in gblock.outputs]
             self._emit_kernel_for_block(
                 gblock, 'gauge_t0', nc_name, rect_info,
-                context='gauge', gauge_outputs=gauge_outputs)
+                context='gauge')
 
         self._emit_gauge_d2h_transfer(gauge)
         self._emit_gauge_netcdf_write(gauge)
@@ -401,11 +400,10 @@ class CudaLaunchEmitMixin:
             if info.gauge is None:
                 continue
             gblock = self._find_block(self.ast.gauges, info.gauge)
-            gauge_outputs = [decl.name.name for decl in gblock.outputs]
             for rect_info, _ in self._iter_dispatch_rects(info):
                 self._emit_kernel_for_block(
                     gblock, 'gauge', nc_name, rect_info,
-                    context='gauge', gauge_outputs=gauge_outputs)
+                    context='gauge')
         self._emit_gauge_d2h_transfer(gauge)
         self._emit_gauge_netcdf_write(gauge)
         if need_guard:

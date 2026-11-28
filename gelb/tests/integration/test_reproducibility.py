@@ -315,3 +315,65 @@ def test_coordinate_product_probe_across_coarsening(tmp_path, capsys):
     with capsys.disabled():
         print(f"\nCoordinate-product probe, gpu_cuda_cpp default build: coarsening 1 and 4 give "
               f"{'the same' if same else 'different'} bits")
+
+
+_CUDA_HINT_RUNS = [
+    ('default', ()),
+    ('ldg', ('--cuda-ldg',)),
+    ('stwt', ('--cuda-stwt',)),
+    ('ldg_stwt', ('--cuda-ldg', '--cuda-stwt')),
+    ('tiled_static', ('--cuda-tiled',)),
+    ('tiled_dynamic', ('--cuda-tiled', '--cuda-block-size', '256')),
+    ('tiled_hints', ('--cuda-tiled', '--cuda-ldg', '--cuda-stwt')),
+]
+
+
+def _cuda_streaming_program(body):
+    # Distinct directions and coordinates expose swapped axes and wrong halo offsets.
+    header = _D2Q9_HEADER.replace(f'{{{_NX}, {_NY}}}', '{300, 20}')
+    return f'''simulation_description("CUDA stencil storage");
+{header}
+initializer I {{
+    f.out[x, y | :] = 100.0 * EX + 10.0 * EY + real(x) + 0.125 * real(y);
+}}
+dynamic D {{ {body} }}
+gauge G -> (real a, real b, real c, real d, real e, real h, real i, real j, real k) {{
+    a = f.in[x, y | 0]; b = f.in[x, y | 1]; c = f.in[x, y | 2];
+    d = f.in[x, y | 3]; e = f.in[x, y | 4]; h = f.in[x, y | 5];
+    i = f.in[x, y | 6]; j = f.in[x, y | 7]; k = f.in[x, y | 8];
+}}
+{_FOOTER}'''
+
+
+@pytest.mark.gpu
+@requires_gpu_cuda_cpp_compiler
+@pytest.mark.parametrize('program', ['ordinary', 'direct', 'bounce', 'all_offsets'])
+def test_cuda_cache_hints_and_shared_tiles_preserve_strict_bits(tmp_path, program):
+    """Cache hints and both shared-memory sizes preserve every output bit."""
+    bodies = {
+        'direct': 'f.out[x, y | :] = f.in[x - 1, y + 1 | :];',
+        'bounce': 'f.out[x, y | :] = bounce_back_dfs(f, x, y, {EX, EY});',
+        'all_offsets': '''array[real, 9] streamed = upstream_dfs(f, x, y, {EX, EY});
+                          f.out[x, y | :] = streamed;''',
+    }
+    source = _ORDINARY if program == 'ordinary' else _cuda_streaming_program(bodies[program])
+    reference = None
+    for name, args in _CUDA_HINT_RUNS:
+        with _run(tmp_path / name, source, 'gpu_cuda_cpp',
+                  run_args=('--strict-fp', *args)) as nc:
+            bits = {key: (var.dtype.str, var.shape, np.asarray(var[:]).tobytes())
+                    for key, var in nc.variables.items()}
+        if reference is None:
+            reference = bits
+        assert bits == reference, name
+        code = _generated(tmp_path / name, 'gpu_cuda_cpp')
+        dyn = _dynamic_kernel(code)
+        if name.startswith('tiled'):
+            assert 's_f[' in dyn and '__syncthreads();' in dyn
+            assert dyn.index('__syncthreads();') < dyn.index('return;')
+            assert '__ldg(' not in dyn and '__stwt(' not in dyn
+            assert ('extern __shared__' in dyn) is (name == 'tiled_dynamic')
+            assert ('cudaFuncSetAttribute' in code) is (name == 'tiled_dynamic')
+        if name == 'ldg_stwt' and program in ('direct', 'bounce'):
+            stores = [line for line in dyn.splitlines() if '__stwt(' in line]
+            assert stores and all('__ldg(' in line for line in stores)

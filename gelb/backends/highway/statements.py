@@ -704,9 +704,8 @@ class StatementEmitMixin:
                         f'hn::SetTableIndices(d, {idx_arr_name})); }}')
                 continue
 
-            coord_idx = self._storage_subscript(
-                src_coords, df_idx_str=str(i), lattice_name=lname)
-            addr = f'{_lname(lname)}_storage[{_lname(lname)}_old]{coord_idx}'
+            addr = self._lattice_address(
+                lname, f'{_lname(lname)}_old', src_coords, str(i))
             if self._simd_mode == 'vec8d':
                 # Stencil reads at x +/- 1 are not 64-byte aligned in
                 # general -- use ``hn::LoadU`` (unaligned).  Highway
@@ -715,7 +714,13 @@ class StatementEmitMixin:
                 # happens to be aligned, so this is safe everywhere.
                 self._emit(f'{name}[{i}] = hn::LoadU(d, &{addr});')
             else:
-                self._emit(f'{name}[{i}] = {addr};')
+                self._emit(f'{name}[{i}] = {self._emit_scalar_lattice_load(addr)};')
+
+    def _emit_scalar_lattice_load(self, addr: LatticeAddress) -> str:
+        return str(addr)
+
+    def _emit_scalar_lattice_store(self, addr: LatticeAddress, rhs_code: str) -> None:
+        self._emit(f'{addr} = {rhs_code};')
 
     def _emit_statement(self, stmt, context: str) -> None:
         """Emit C++ for one block statement.
@@ -768,7 +773,7 @@ class StatementEmitMixin:
                 self._emit(f'{{ V gelb_v = {self._coerce_to_vec(rhs)}; '
                            f'{self._emit_simd_store("gelb_v", lhs_addr)}; }}')
             else:
-                self._emit(f'{lhs_addr} = {rhs.code};')
+                self._emit_scalar_lattice_store(lhs_addr, rhs.code)
         else:
             # Slice-DF assignment: emit a `for (int df = lo; df <= hi)` loop
             # and substitute the DF index with the loop variable inside
@@ -822,8 +827,7 @@ class StatementEmitMixin:
                                    f'{self._coerce_to_vec(rhs)}; '
                                    f'{self._emit_simd_store("gelb_v", lhs_addr)}; }}')
                     else:
-                        self._emit(f'{lhs_addr} = '
-                                   f'{rhs.code};')
+                        self._emit_scalar_lattice_store(lhs_addr, rhs.code)
             else:
                 self._emit(f'for (int gelb_df = 0; '
                            f'gelb_df <= {n_slice - 1}; ++gelb_df) {{')
@@ -836,7 +840,7 @@ class StatementEmitMixin:
                     self._emit(
                         f'{self._emit_simd_store("gelb_v", lhs_addr)};')
                 else:
-                    self._emit(f'{lhs_addr} = {rhs.code};')
+                    self._emit_scalar_lattice_store(lhs_addr, rhs.code)
                 self._indent -= 1
                 self._emit('}')
 
@@ -1197,5 +1201,5 @@ class StatementEmitMixin:
             var = self._opp_var_name(key)
             n = len(opp)
             self._emit(f'// Opposite-direction lookup for {{{", ".join(key)}}}')
-            self._emit(f'static constexpr int {var}[{n}] = '
+            self._emit(f'{self._constexpr_array_qualifier()} int {var}[{n}] = '
                        f'{{ {", ".join(str(j) for j in opp)} }};')

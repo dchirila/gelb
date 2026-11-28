@@ -530,8 +530,7 @@ class CudaKernelEmitMixin:
             self._emit(f'if ({" || ".join(bbox_clauses)}) {stmt};')
 
     def _emit_kernel_for_block(self, block, phase: str, nc_name: str,
-                                rect_info, context: str,
-                                gauge_outputs=None) -> None:
+                                rect_info, context: str) -> None:
         """Emit one ``__global__ void`` kernel to file scope and a
         kernel launch + ``CUDA_CHECK`` in main().
 
@@ -550,10 +549,6 @@ class CudaKernelEmitMixin:
                        thread-idx guard).
             context: parent's ``_emit_block_body`` context string
                      ('initializer' / 'dynamic' / 'gauge' / etc.).
-            gauge_outputs: list of gauge variable names -- when set,
-                           the captured body lines get a post-hoc
-                           substitution ``gelb_buf_X[ -> gelb_buf_X_d[``
-                           so writes target the device buffer.
         """
         self._kernel_counter += 1
         kname = f'gelb_k_{phase}_{nc_name}_{self._kernel_counter}'
@@ -605,7 +600,6 @@ class CudaKernelEmitMixin:
         self._emit_target = 'device'
         self._indent = 0
         self._emit(f'__global__ void {kname}({sig_str}) {{')
-        body_start = len(self._device_decls)
         self._indent = 1
         # Decide static vs dynamic shared once: anything > 48 KB
         # forces dynamic (ptxas rejects static at compile time on
@@ -620,22 +614,23 @@ class CudaKernelEmitMixin:
             # overshoot guard).  A thread that returns before the
             # __syncthreads() would deadlock the rest of the block.
             self._emit_tile_load(use_dynamic=tile_use_dynamic)
-        # Track where the body proper begins -- substitution and
-        # cache-hint passes only operate on the body, NOT on the
-        # tile-load lines (those reference ``g_<ln>_storage[g_<ln>
-        # _old]`` for their RHS, which the substitution would
-        # otherwise rewrite into a self-copy).
-        body_after_tile = len(self._device_decls)
         self._emit_thread_idx_derivation(rect_info, coarsened=coarsened)
         # nc_map dispatch for non-dense NCs.  No-op for dense NCs (bbox
         # guard alone is sufficient).
         self._emit_nc_id_guard(rect_info, coarsened=coarsened)
-        self._emit_block_body(block, context=context)
+        saved_context = self._cuda_body_context
+        saved_tiling = self._cuda_tiling_active
+        try:
+            self._cuda_body_context = context
+            self._cuda_tiling_active = tiling_active
+            self._emit_block_body(block, context=context)
+        finally:
+            self._cuda_body_context = saved_context
+            self._cuda_tiling_active = saved_tiling
         if coarsened:
             # Close the for-loop opened by _emit_thread_idx_derivation.
             self._indent -= 1
             self._emit('}')
-        body_end = len(self._device_decls)
         self._indent = 0
         self._emit('}')
         self._emit('')
@@ -643,33 +638,6 @@ class CudaKernelEmitMixin:
         # Restore target before emitting the launch.
         self._emit_target = saved_target
         self._indent = saved_indent
-
-        # Gauge: substitute host-buffer writes to device-buffer writes.
-        # Done post-hoc on the captured lines (cleaner than
-        # overriding parent's gauge-buffer-fill emit site).
-        if gauge_outputs:
-            for j in range(body_start, body_end):
-                line = self._device_decls[j]
-                for vname in gauge_outputs:
-                    line = line.replace(f'gelb_buf_{vname}[',
-                                        f'gelb_buf_{vname}_d[')
-                self._device_decls[j] = line
-
-        # Tile-substitute OLD-buffer reads to shared memory.  Operates
-        # only on the body PROPER (skips the tile-load lines whose RHS
-        # legitimately reads from global).  Must run BEFORE cache hints
-        # so the anchor regex can still see unwrapped storage references.
-        if tiling_active:
-            self._apply_tile_substitution(body_after_tile, body_end)
-
-        # --cuda-ldg / --cuda-stwt cache hints.
-        # Applied to the dynamic kernel only (init / gauge writes
-        # are too rare for the hint to matter; init reads from
-        # nothing meaningful).  Skipped when tiling is on: the
-        # OLD-buffer reads have already been redirected to shared
-        # memory, and __ldg on shared makes no sense.
-        if context == 'dynamic' and not tiling_active:
-            self._apply_cache_hints(body_start, body_end)
 
         # When the shared-memory tile exceeds 48 KB the kernel uses
         # dynamic shared memory (extern __shared__) and opts in to the

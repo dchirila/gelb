@@ -662,12 +662,11 @@ class SimdEmitMixin:
             and (0 in self._wrap_safe_axes
                  or is_periodic(self._lattice_info, 0)))
         if not cbt_xshift:
-            coord_idx = self._storage_subscript(
-                coord_strs, df_idx_str=df_idx_str, lattice_name=lname)
-            addr = f'{_lname(lname)}_storage[{_lname(lname)}_old]{coord_idx}'
+            addr = self._lattice_address(
+                lname, f'{_lname(lname)}_old', coord_strs, df_idx_str)
             if self._simd_mode == 'vec8d':
                 return f'hn::LoadU(d, &{addr})'
-            return addr
+            return self._emit_scalar_lattice_load(addr)
 
         # CBT cross-tile sliding-window read.  ``g_x_tile`` is in scope
         # in every CBT iteration body (boundary and bulk).  Two

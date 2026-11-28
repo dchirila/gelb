@@ -372,6 +372,9 @@ class HighwayCodeGenerator(
         # the buffer or using a placeholder string.
         self._main_body_start_idx = len(self._lines)
 
+    def _constexpr_array_qualifier(self) -> str:
+        return 'static constexpr'
+
     def _register_constexpr_array(self, prefix: str, ctype: str,
                                    values: tuple) -> str:
         """Register a ``static constexpr <ctype> NAME[] = {...};`` decl
@@ -395,7 +398,7 @@ class HighwayCodeGenerator(
             value_str = ', '.join(int64_literal(v) for v in values)
         else:
             value_str = ', '.join(cpp_real(float(v), ctype) for v in values)
-        decl = (f'static constexpr {ctype} {name}[] = '
+        decl = (f'{self._constexpr_array_qualifier()} {ctype} {name}[] = '
                 f'{{ {value_str} }};')
         self._deferred_constexpr_decls.append(decl)
         self._deferred_constexpr_dedup[key] = name
@@ -461,14 +464,14 @@ class HighwayCodeGenerator(
             if len(constant.elements) != n:
                 raise NotImplementedError(f'Array constant {stmt.name.name}: shape mismatch')
             value = ', '.join(render(e) for e in constant.elements)
-            self._emit(f'static constexpr {cpp_type} {name}[{n}] = {{ {value} }};')
+            self._emit(f'{self._constexpr_array_qualifier()} {cpp_type} {name}[{n}] = {{ {value} }};')
         elif len(constant.dims) == 2:
             nrows, ncols = constant.dims
             if len(constant.rows) != nrows or any(len(row) != ncols for row in constant.rows):
                 raise NotImplementedError(f'Array constant {stmt.name.name}: shape mismatch')
             value = ', '.join('{ ' + ', '.join(render(e) for e in row) + ' }'
                               for row in constant.rows)
-            self._emit(f'static constexpr {cpp_type} {name}[{nrows}][{ncols}] = {{ {value} }};')
+            self._emit(f'{self._constexpr_array_qualifier()} {cpp_type} {name}[{nrows}][{ncols}] = {{ {value} }};')
         else:
             shape = stmt.data_type.shape
             raise NotImplementedError(
