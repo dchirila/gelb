@@ -1,6 +1,6 @@
 """Large-grid storage regression tests.
 
-Lattice ping-pong storage is heap-allocated (``gelb_alloc`` on the
+Lattice ping-pong storage is heap-allocated (``gelb_alloc_lattice`` on the
 CPU, ``cudaMalloc`` + ``__device__`` base pointer on the GPU), never
 a ``static`` array (``.bss``) such as host-side
 ``alignas(64) static double g_<l>_storage[...]`` in ``cpu_highway`` or

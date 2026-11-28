@@ -185,7 +185,7 @@ inline void* gelb_alloc_fill(std::size_t bytes, int fill_byte) {
     void* p = nullptr;
     if (posix_memalign(&p, 64, bytes) != 0) {
         std::fprintf(stderr,
-                     "gelb_alloc: posix_memalign failed for %.1f MB\n",
+                     "gelb_alloc_fill: posix_memalign failed for %.1f MB\n",
                      bytes / (1024.0 * 1024.0));
         std::exit(2);
     }
@@ -194,10 +194,6 @@ inline void* gelb_alloc_fill(std::size_t bytes, int fill_byte) {
     // (gelbc --poison-uninit: detects reads of unwritten lattice cells).
     std::memset(p, fill_byte, bytes);
     return p;
-}
-
-inline void* gelb_alloc(std::size_t bytes) {
-    return gelb_alloc_fill(bytes, 0);
 }
 
 inline void* gelb_alloc_lattice(std::size_t bytes, int fill_byte) {
@@ -215,10 +211,6 @@ inline void* gelb_alloc_lattice(std::size_t bytes, int fill_byte) {
     unsigned char* p = static_cast<unsigned char*>(
         gelb_alloc_fill(bytes + 2 * kGuard, fill_byte));
     return p + kGuard;
-}
-
-inline void gelb_free(void* p) {
-    std::free(p);
 }
 
 // The lane count is ``hn::Lanes(d)`` (constexpr) at the call site,
