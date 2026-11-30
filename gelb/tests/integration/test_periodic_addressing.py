@@ -21,6 +21,7 @@ import pytest
 
 from gelb.tests.integration._toolchain import (
     HAS_NETCDF_C,
+    requires_gpu_cuda_cpp_compiler,
     requires_cpp_highway_compiler,
 )
 
@@ -210,3 +211,85 @@ def test_fisher_kpp_matches_numpy(tmp_path, backend):
     nc = _run(tmp_path, example.read_text(), backend, steps=steps,
               defines=(f"N={n}", f"SEED_R={seed_r}"))
     assert np.abs(np.asarray(nc["u_val"][-1]) - u).max() < 1e-12
+
+
+@pytest.mark.parametrize('backend,layout,tiled', [
+    pytest.param('cpu_fortran_serial', None, False, marks=_requires_gfortran), pytest.param('cpu_highway', 'soa', False, marks=requires_cpp_highway_compiler),
+    pytest.param('cpu_highway', 'aos', False, marks=requires_cpp_highway_compiler), pytest.param('cpu_highway', 'cbt', False, marks=requires_cpp_highway_compiler),
+    pytest.param('gpu_cuda_cpp', None, False, marks=[pytest.mark.gpu, requires_gpu_cuda_cpp_compiler]),
+    pytest.param('gpu_cuda_cpp', None, True, marks=[pytest.mark.gpu, requires_gpu_cuda_cpp_compiler]),
+])
+def test_constant_offset_reads_match_literal_twin(tmp_path, monkeypatch, backend, layout, tiled):
+    from gelb.backends.highway import common
+    from gelb.tests.integration.test_tutorial_regressions import run_source
+    if layout == 'cbt':
+        common._detect_avx512_available._cached = None
+        if not common._detect_avx512_available():
+            pytest.skip('the cbt layout needs an AVX-512 host')
+    flags = ('--storage-layout ' + layout) if layout else ''
+    if tiled:
+        flags += ' --cuda-tiled'
+    monkeypatch.setenv('GELBC_EXTRA', flags)
+    source = '''simulation_description("constant neighbour reads");
+    global_constants { const int K = 1; const array[int, 2] EX = {0, 1}; }
+    function Step(int a) -> (int r) { const int c = 1; r = a * c; }
+    lattices { lattice f(2, 1, real, {70, 12}, {true, true}); }
+    initializer I { f.out[x, y | 0] = real(x + 70 * y); }
+    dynamic D {
+        const int step = Step(EX[K]);
+        f.out[x, y | 0] = f.in[x - step, y + (Ny - 11) | 0];
+    }
+    gauge G -> (real value) { value = f.in[x + Step(K), y | 0]; }
+    node_classes { node_class B(I, D, G); }
+    geometry { nodes[:, :] = B; }'''
+    twin = source.replace('x - step', 'x - 1').replace('y + (Ny - 11)', 'y + 1').replace('x + Step(K)', 'x + 1')
+    outputs = []
+    for name, text in [('constant', source), ('literal', twin)]:
+        work = tmp_path / name
+        work.mkdir()
+        outputs.append(run_source(work, backend, text, timesteps=3))
+    assert outputs[0].keys() == outputs[1].keys()
+    for key in outputs[0]:
+        assert outputs[0][key].dtype == outputs[1][key].dtype
+        assert outputs[0][key].tobytes() == outputs[1][key].tobytes()
+
+
+@pytest.mark.parametrize('backend,layout', [
+    pytest.param('cpu_fortran_serial', None, marks=_requires_gfortran),
+    pytest.param('cpu_highway', 'soa', marks=requires_cpp_highway_compiler),
+    pytest.param('cpu_highway', 'aos', marks=requires_cpp_highway_compiler),
+    pytest.param('cpu_highway', 'cbt', marks=requires_cpp_highway_compiler),
+    pytest.param('gpu_cuda_cpp', None, marks=[pytest.mark.gpu, requires_gpu_cuda_cpp_compiler]),
+])
+@pytest.mark.parametrize('named', [False, True])
+@pytest.mark.parametrize('write', [False, True])
+def test_minimum_int64_periodic_offset(tmp_path, monkeypatch, backend, layout, named, write):
+    from gelb.backends.highway import common
+    from gelb.tests.integration.test_tutorial_regressions import run_source
+    if layout == 'cbt':
+        common._detect_avx512_available._cached = None
+        if not common._detect_avx512_available():
+            pytest.skip('the cbt layout needs an AVX-512 host')
+    monkeypatch.setenv('GELBC_EXTRA', ('--storage-layout ' + layout) if layout else '')
+    offset = 'MINIMUM' if named else '(-9223372036854775807 - 1)'
+    target, origin = ('x + ' + offset, 'x') if write else ('x', 'x + ' + offset)
+    source = f'''simulation_description("minimum periodic offset");
+    global_constants {{ const int MINIMUM = -9223372036854775807 - 1; }}
+    lattices {{ lattice f(1, 1, int, 17, true); }}
+    initializer I {{ f.out[x | 0] = x; }}
+    dynamic D {{ f.out[{target} | 0] = f.in[{origin} | 0]; }}
+    gauge G -> (int value) {{ value = f.in[x | 0]; }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:] = B; }}'''
+    output = run_source(tmp_path, backend, source)
+    expected = (np.arange(17) + (-8 if write else 8)) % 17
+    np.testing.assert_array_equal(output['value'][-1].reshape(-1), expected)
+    if backend == 'cpu_fortran_serial':
+        from gelb.tests.integration.test_backend_cpu_fortran_serial import _generate
+        generated = [tmp_path / 'minimum.f90']
+        generated[0].write_text(_generate(source))
+        include = subprocess.check_output(['nf-config', '--includedir'], text=True).strip()
+        for path in generated:
+            result = subprocess.run(['gfortran', '-fsyntax-only', '-I' + include, str(path)],
+                                    cwd=tmp_path, capture_output=True, text=True)
+            assert result.returncode == 0, result.stdout + result.stderr

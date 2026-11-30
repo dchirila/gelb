@@ -5,6 +5,10 @@ from gelb.type_table import UnifiedTypeTable as Types
 import copy
 import math
 
+from gelb.frontend.static_selectors import _ConstantBindings, StaticSelectorValidator
+from gelb.midware.StencilExtractionVisitor import affine_index
+from gelb.midware.ast_eval import collect_lattice_info, eval_const_expr, get_grid_size, nonfatal_evaluation
+
 from gelb.midware.BlockMutationHelper import remove_decl
 
 from gelb.frontend.ASTBaseVisitor import ASTBaseVisitor
@@ -17,12 +21,12 @@ from gelb.gelb_ast.CanonicalType import canonical_from_ast
 from gelb.frontend.type_rules import SCALAR_INTRINSICS
 from gelb.midware.ast_eval import (
     NARROW_INT_WIDTHS, NARROW_REAL_WIDTHS, ConstantEvaluationError, add,
-    convert, convert_plain, divide, ieee_special_values, intrinsic, mul,
+    convert, convert_plain, divide, fit_int, ieee_special_values, intrinsic, mul,
     narrow_scalar, negate, plain, power, sub, typed_literal_value)
 
 _REAL_WIDTHS = frozenset(Types.real_types)
 _INT_WIDTHS = frozenset(Types.integer_types)
-from gelb.utils.exceptions import GeLBException, GeLBExTypeError
+from gelb.utils.exceptions import GeLBException, GeLBExTypeError, GeLBExStencilError
 from gelb.utils.CodeRange import CodeRange
 from gelb.midware.inline_functions import (
     _value_fields, call_chain_text, value_of_call_text)
@@ -90,6 +94,8 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         are carried into their uses, so the call's value folds where it
         is used (see ``_rewrite_block_stmts``).
         """
+        self._offset_lattices = collect_lattice_info(node) if node.lattices is not None else {}
+        self._offset_validator = StaticSelectorValidator(node)
         if self._after_inlining:
             self._call_args = getattr(node, 'inline_call_args', None) or {}
         with ieee_special_values():
@@ -111,12 +117,15 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         self._values, self._tracked = {}, {}
         self._constant_calls, self._kept = {}, set()
         self._constant_names = {}
+        self._offset_constants = {}
         for i, stmt in enumerate(node.stmts):
             self._chain = getattr(stmt, 'inline_calls', ())
             if self._after_inlining:
                 self._start_calls(stmt)
             stmt = self.visit(stmt, ast_root_node)
             node.stmts[i] = stmt
+            if isinstance(stmt, ConstantDefinitionStmt_N):
+                self._offset_constants[stmt.name.name] = stmt
             if self._after_inlining:
                 self._bind(stmt, self._kept)
         self._chain = ()
@@ -1586,14 +1595,97 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
             node.initial_value = self.visit(node.initial_value, ast_root_node)
         return node
     
-    def visitRectSelOfLatticeInDFs_N(self, node: RectSelOfLatticeInDFs_N, ast_root_node: Program_N):
-        """Lattice selections don't contain expressions to fold."""
+    def _fold_spatial_bound(self, bound, axis, ast, extent):
+        """Evaluate maximal constant expressions before their widths are lost."""
+        original_affine = affine_index(bound)
+        bindings = _ConstantBindings(self._offset_constants, ast, self._offset_lattices)
+        # Validate all calls before speculative evaluation, including calls
+        # nested inside an otherwise evaluable outer call.
+        pending = [bound]
+        while pending:
+            node = pending.pop()
+            pending.extend(node.elements if isinstance(node, List_N) else
+                           [getattr(node, f) for f in _value_fields(node)])
+            if isinstance(node, UserFunctionCall_N):
+                function = self._offset_validator.functions.get(node.function_name.name)
+                if function is not None and len(function.outputs.elements) != 1:
+                    raise GeLBExTypeError(node, "Spatial indices require a single-output function",
+                                          "Use a pure scalar function with one output.")
+                problem = self._offset_validator._function_problem(node.function_name.name)
+                if problem and problem.startswith('recursive function'):
+                    raise GeLBExTypeError(node, f"Spatial index depends on {problem}",
+                                          "Use a non-recursive constant expression.")
+        stack, folded = [(bound, False)], {}
+        while stack:
+            node, leaving = stack.pop()
+            children = (node.elements if isinstance(node, List_N) else
+                        [getattr(node, f) for f in _value_fields(node)])
+            if not leaving:
+                try:
+                    with nonfatal_evaluation():
+                        value = eval_const_expr(node, bindings, ast=ast,
+                                                lattice_info=self._offset_lattices)
+                    literal = self._create_literal_from_value(value, node)
+                    if literal is not None:
+                        folded[id(node)] = literal
+                        continue
+                except ConstantEvaluationError as exc:
+                    raise self._diagnostic(node, exc)
+                except ValueError as exc:
+                    if 'array index' in str(exc) and 'outside' in str(exc):
+                        raise GeLBExTypeError(node, str(exc), "Use an index within the array.")
+                except (TypeError, KeyError, IndexError, ArithmeticError, GeLBExStencilError):
+                    # Runtime dependencies and zero divisors stay written.
+                    pass
+                stack.append((node, True))
+                stack.extend((child, False) for child in reversed(children))
+                continue
+            result = copy.copy(node)
+            if isinstance(node, List_N):
+                result.elements = [folded[id(child)] for child in children]
+            else:
+                for field in _value_fields(node):
+                    setattr(result, field, folded[id(getattr(node, field))])
+            folded[id(node)] = result
+        result = folded[id(bound)]
+        affine = affine_index(result)
+        if affine is None or affine[0] != {axis: 1}:
+            return result
+        offset = affine[1]
+        try:
+            fit_int(offset, 'int')
+            fit_int(offset + (extent - 1), 'int')
+        except ConstantEvaluationError as exc:
+            raise self._diagnostic(bound, exc)
+        if original_affine is not None:
+            return bound
+        coord = Identifier_N(bound.code_range, axis)
+        coord.symbol_tag = 'implicit lattice coordinate'
+        coord.inferred_type = None
+        if not offset:
+            return coord
+        minimum = offset == -(1 << 63)
+        literal = IntLiteral_N(bound.code_range, offset if minimum else abs(offset))
+        literal.inferred_type = None
+        result = (Add_N if offset > 0 or minimum else Sub_N)(bound.code_range, coord, literal)
+        result.inferred_type = None
+        return result
+
+    def visitRectSelOfLatticeInDFs_N(self, node, ast_root_node):
+        """Normalize spatial bounds, leaving DF selectors to their own pass."""
+        lattice = {node.lattice_name.name: self._offset_lattices[node.lattice_name.name]}
+        for index, (axis, bounds) in enumerate(zip('xyz', node.element_ranges.elements[:-1])):
+            extent = get_grid_size(lattice, index, ast=ast_root_node)
+            if bounds.low is bounds.high:
+                bounds.low = bounds.high = self._fold_spatial_bound(bounds.low, axis, ast_root_node, extent)
+            else:
+                bounds.low = self._fold_spatial_bound(bounds.low, axis, ast_root_node, extent)
+                bounds.high = self._fold_spatial_bound(bounds.high, axis, ast_root_node, extent)
         return node
-    
-    def visitRectSelOfLatticeOutDFs_N(self, node: RectSelOfLatticeOutDFs_N, ast_root_node: Program_N):
-        """Lattice selections don't contain expressions to fold."""
-        return node
-    
+
+    def visitRectSelOfLatticeOutDFs_N(self, node, ast_root_node):
+        return self.visitRectSelOfLatticeInDFs_N(node, ast_root_node)
+
     def visitRectSelOfArrayElems_N(self, node: RectSelOfArrayElems_N, ast_root_node: Program_N):
         return self._fold_array_selection(node, ast_root_node)
 

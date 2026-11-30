@@ -25,6 +25,7 @@ import pytest
 
 from gelb.tests.integration._toolchain import (
     HAS_NETCDF_C,
+    requires_gpu_cuda_cpp_compiler,
     requires_cpp_highway_compiler,
 )
 
@@ -301,3 +302,36 @@ def test_push_streaming_matches_pull_streaming(tmp_path, backend):
     # and the flow actually decays, so the comparison is not vacuous
     ux = np.asarray(nc_push["ux"][:])
     assert np.max(np.abs(ux[-1])) < np.max(np.abs(ux[0]))
+
+
+@pytest.mark.parametrize('backend,layout', [
+    pytest.param('cpu_fortran_serial', None, marks=_requires_gfortran), pytest.param('cpu_highway', 'soa', marks=requires_cpp_highway_compiler), pytest.param('cpu_highway', 'aos', marks=requires_cpp_highway_compiler),
+    pytest.param('cpu_highway', 'cbt', marks=requires_cpp_highway_compiler),
+    pytest.param('gpu_cuda_cpp', None, marks=[pytest.mark.gpu, requires_gpu_cuda_cpp_compiler]),
+])
+def test_constant_call_push_matches_literal(tmp_path, monkeypatch, backend, layout):
+    from gelb.backends.highway import common
+    from gelb.tests.integration.test_tutorial_regressions import run_source
+    if layout == 'cbt':
+        common._detect_avx512_available._cached = None
+        if not common._detect_avx512_available():
+            pytest.skip('the cbt layout needs an AVX-512 host')
+    monkeypatch.setenv('GELBC_EXTRA', ('--storage-layout ' + layout) if layout else '')
+    source = '''simulation_description("constant push");
+    global_constants { const int K = 2; }
+    function Step(int a) -> (int r) { r = a; }
+    lattices { lattice f(2, 1, real, {70, 12}, {true, true}); }
+    initializer I { f.out[x + K, y | 0] = real(x + 70 * y); }
+    dynamic D { f.out[x + Step(K), y | 0] = f.in[x, y | 0]; }
+    gauge G -> (real value) { value = f.in[x, y | 0]; }
+    node_classes { node_class B(I, D, G); }
+    geometry { nodes[:, :] = B; }'''
+    twin = source.replace('x + K', 'x + 2').replace('x + Step(K)', 'x + 2')
+    outputs = []
+    for name, text in [('constant', source), ('literal', twin)]:
+        work = tmp_path / name
+        work.mkdir()
+        outputs.append(run_source(work, backend, text, timesteps=3))
+    for key in outputs[0]:
+        assert outputs[0][key].dtype == outputs[1][key].dtype
+        assert outputs[0][key].tobytes() == outputs[1][key].tobytes()

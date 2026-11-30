@@ -496,3 +496,11 @@ def test_nonfinite_evaluator_result_stays_written(monkeypatch):
     gen = generator()
     monkeypatch.setattr(statements, 'ev_add', lambda a, b: float('inf'))
     assert binary(gen, A.Add_N, A.RealLiteral_N(None, 2.0), A.RealLiteral_N(None, 3.0), 'real') == '(2.0 + 3.0)'
+
+
+@pytest.mark.parametrize('policy', ['plain', 'wrap', 'clamp'])
+@pytest.mark.parametrize('subtract', [False, True])
+def test_minimum_integer_offset_has_signed_literal_spelling(policy, subtract):
+    text = str(AxisOffset('x', -(1 << 63), size=17, policy=policy, subtract=subtract))
+    assert 'g_x + ((-9223372036854775807LL - 1LL))' in text
+    assert '9223372036854775808' not in text
