@@ -99,14 +99,6 @@ def _check_sum_arguments(function_name, arguments, node):
     Raises:
         GeLBExTypeError: If arguments are invalid
     """
-    # Check argument count
-    if len(arguments) != 1:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects exactly 1 argument, got {len(arguments)}",
-            f"Usage: {function_name}(array_expression)"
-        )
-    
     arg = arguments[0]
     arg_type = _require_inferred_type(function_name, arg)
     
@@ -169,14 +161,6 @@ def _check_dot_prod_arguments(function_name, arguments, node):
     Raises:
         GeLBExTypeError: If arguments are invalid
     """
-    # Check argument count
-    if len(arguments) != 2:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects exactly 2 arguments, got {len(arguments)}",
-            f"Usage: {function_name}(array1, array2)"
-        )
-    
     arg1, arg2 = arguments
     arg1_type = _require_inferred_type(function_name, arg1, arg_number=1)
     arg2_type = _require_inferred_type(function_name, arg2, arg_number=2)
@@ -309,13 +293,6 @@ def _check_scalar_math_arguments(function_name, arguments, node):
         arguments: List of argument expressions
         node: The IntrinsicFunctionCall_N node for error reporting
     """
-    if len(arguments) != 1:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects exactly 1 argument, got {len(arguments)}",
-            f"Usage: {function_name}(numeric_expression)"
-        )
-
     arg = arguments[0]
     arg_type = _require_inferred_type(function_name, arg)
 
@@ -360,13 +337,6 @@ def _check_two_scalar_math_arguments(function_name, arguments, node):
     Check that a 2-arg math function (min, max, mod, atan2) has exactly two
     scalar numeric arguments.
     """
-    if len(arguments) != 2:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects exactly 2 arguments, got {len(arguments)}",
-            f"Usage: {function_name}(a, b)"
-        )
-
     for i, arg in enumerate(arguments):
         arg_number = i + 1
         arg_type = _require_inferred_type(
@@ -391,16 +361,6 @@ def _check_two_scalar_math_arguments(function_name, arguments, node):
             arg_type,
             f"Function '{function_name}' expects numeric arguments, got '{arg_type.element_dtype}' for argument {arg_number}",
             f"The {function_name}() function requires numeric types (int or real)"
-        )
-
-
-def _check_random_arguments(function_name, arguments, node):
-    """Check that random() takes no arguments."""
-    if len(arguments) != 0:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects no arguments, got {len(arguments)}",
-            f"Usage: {function_name}()"
         )
 
 
@@ -436,13 +396,6 @@ def _check_matmul_arguments(function_name, arguments, node):
       - array[T, {M,N}] x array[T, N]     -> array[T, M]
       - array[T, {M,K}] x array[T, {K,N}] -> array[T, {M,N}]
     """
-    if len(arguments) != 2:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects exactly 2 arguments, got {len(arguments)}",
-            f"Usage: {function_name}(matrix, vector_or_matrix)"
-        )
-
     arg_types = []
     for i, arg in enumerate(arguments, start=1):
         arg_type = _require_inferred_type(
@@ -510,13 +463,6 @@ def _compute_matmul_return_type(function_name, arguments, node, code_range):
 
 def _check_transpose_arguments(function_name, arguments, node):
     """Check transpose(A) argument: must be a 2D array."""
-    if len(arguments) != 1:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects exactly 1 argument, got {len(arguments)}",
-            f"Usage: {function_name}(matrix)"
-        )
-
     arg = arguments[0]
     arg_type = _require_inferred_type(
         function_name, arg, detail="Internal compiler error")
@@ -551,13 +497,6 @@ def _compute_transpose_return_type(function_name, arguments, node, code_range):
 
 def _check_square_matrix_argument(function_name, arguments, node):
     """Check that a single argument is a 2D square array (for inverse/determinant)."""
-    if len(arguments) != 1:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects exactly 1 argument, got {len(arguments)}",
-            f"Usage: {function_name}(matrix)"
-        )
-
     arg = arguments[0]
     arg_type = _require_inferred_type(
         function_name, arg, detail="Internal compiler error")
@@ -664,13 +603,6 @@ _NUMERIC_OR_BOOL_TYPES = frozenset({'bool'} | _NUMERIC_TYPES)
 
 def _check_cast_arguments(function_name, arguments, node):
     """Type checker for cast intrinsics: 1 numeric or bool argument."""
-    if len(arguments) != 1:
-        raise GeLBExTypeError(
-            node,
-            f"Function '{function_name}' expects exactly 1 argument, got {len(arguments)}",
-            f"Usage: {function_name}(numeric_or_bool_expression)"
-        )
-
     arg = arguments[0]
     arg_type = _require_inferred_type(
         function_name,
@@ -760,7 +692,7 @@ INTRINSIC_FUNCTIONS = {
         name='random',
         min_args=0,
         max_args=0,
-        type_checker=_check_random_arguments,
+        type_checker=None,
         return_type_computer=_compute_random_return_type
     ),
     'exp': IntrinsicFunction(
@@ -895,16 +827,3 @@ def get_intrinsic_function(name):
         IntrinsicFunction: Function definition, or None if not found
     """
     return INTRINSIC_FUNCTIONS.get(name)
-
-
-def is_intrinsic_function(name):
-    """
-    Check if a name is an intrinsic function.
-    
-    Args:
-        name: Function name string
-        
-    Returns:
-        bool: True if name is an intrinsic function
-    """
-    return name in INTRINSIC_FUNCTIONS

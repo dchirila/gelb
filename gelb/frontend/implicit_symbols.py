@@ -45,10 +45,6 @@ def active_dimension_names(dimensionality):
     return _active_names(DIMENSION_CONSTANT_NAMES, dimensionality)
 
 
-def is_implicit_symbol(name):
-    return name in ALL_IMPLICIT_SYMBOL_NAMES
-
-
 def allows_runtime_coordinates(block):
     return isinstance(block, (InitializerBlock_N, DynamicBlock_N, GaugeBlock_N))
 

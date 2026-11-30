@@ -71,7 +71,6 @@ class Node_N(ABC):
                     field.startswith('iterate_over_ast_fields') or
                     field.startswith('get_referenced_symbols') or
                     field.startswith('replace_symbol_references') or
-                    field.startswith('is_terminal_node') or
                     field.startswith('append') or  # from List_N
                     # exclude the symbol-table
                     field.startswith('symbol_defs')
@@ -109,16 +108,6 @@ class Node_N(ABC):
                     child.replace_symbol_references(
                         symbol_name, replacement
                     )
-
-    def is_terminal_node(self):
-        """
-        By definition, a terminal AST node does not have any children
-        which are themselves AST Nodes.
-        """
-        for child in self.get_children():
-            if child is not None and isinstance(child, Node_N):
-                return False
-        return True
 
     # def accept(self, visitor):
     #     raise NotImplementedError()

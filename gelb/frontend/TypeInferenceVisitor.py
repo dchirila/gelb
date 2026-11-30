@@ -118,11 +118,6 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
         node.inferred_type = self._create_scalar_array_type(node.code_range, "bool")
         return node
     
-    def visitStringLiteral_N(self, node: StringLiteral_N, ast_root_node: Program_N):
-        """String literals have StringType_N (separate from computational type system)."""
-        node.inferred_type = StringType_N(node.code_range)
-        return node
-    
     # Array literal type inference
     
     def visitArray1DLiteral_N(self, node: Array1DLiteral_N, ast_root_node: Program_N):
@@ -1181,7 +1176,8 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
                 )
         
         # Validate argument types using the function's type checker
-        func_def.type_checker(node.function_name, node.arguments.elements, node)
+        if func_def.type_checker is not None:
+            func_def.type_checker(node.function_name, node.arguments.elements, node)
         
         # Compute and set the return type
         node.inferred_type = func_def.return_type_computer(

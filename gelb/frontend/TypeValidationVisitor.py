@@ -627,10 +627,6 @@ class TypeValidationVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         """Boolean literals are always valid."""
         return node
     
-    def visitStringLiteral_N(self, node: StringLiteral_N, ast_root_node: Program_N):
-        """String literals are always valid."""
-        return node
-    
     def visitIdentifier_N(self, node: Identifier_N, ast_root_node: Program_N):
         """Identifiers are validated during type inference."""
         return node
