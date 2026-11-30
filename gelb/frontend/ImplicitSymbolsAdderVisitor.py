@@ -51,16 +51,7 @@ class ImplicitSymbolsAdderVisitor(ASTBaseVisitor):
         # Add implicit constants (Nx, Ny, Nz) to the Program level symbol table
         if hasattr(node, 'symbol_defs') and node.symbol_defs is not None:
             self._add_dimension_constants_to_table(node.symbol_defs)
-        else:
-            # If Program doesn't have a symbol table yet, check if global_constants exists
-            if node.global_constants:
-                self._add_dimension_constants(node.global_constants)
-            else:
-                # Find the shared parent symbol table from any block that has one
-                parent_table = self._find_shared_parent_table(node)
-                if parent_table is not None and self.dimensionality > 0:
-                    self._add_dimension_constants_to_table(parent_table)
-        
+
         # Add implicit lattice coordinate variables (x, y, z) to blocks that need them
         blocks_needing_coordinates = []
         
@@ -100,30 +91,6 @@ class ImplicitSymbolsAdderVisitor(ASTBaseVisitor):
         """
         self.grid_dimensions = grid_dimensions_from_lattices(lattices_block)
         self.dimensionality = len(self.grid_dimensions)
-    
-    def _add_dimension_constants(self, global_constants_block):
-        """
-        Add Nx, Ny, Nz constants to the global_constants symbol table.
-        These represent the grid dimensions and are compile-time constants.
-        """
-        # The symbol table should already exist from SymbolsTablesBuilderVisitor
-        if not hasattr(global_constants_block, 'symbol_defs') or global_constants_block.symbol_defs is None:
-            raise ValueError("global_constants_block should have a symbol table by this point in the pipeline")
-        
-        # Add dimension constants based on actual dimensionality
-        for i, dim_name in enumerate(active_dimension_names(self.dimensionality)):
-            dim_value = self.grid_dimensions[i]
-            
-            # Create a symbol definition for the dimension constant
-            symbol_def = SymbolDefinition(
-                name=dim_name,
-                tag="implicit dimension constant",
-                value=dim_value
-            )
-            
-            # Add to symbol table (only if not already present)
-            if not global_constants_block.symbol_defs.contains_local(dim_name):
-                global_constants_block.symbol_defs.append(symbol_def)
     
     def _add_lattice_coordinates(self, block):
         """
@@ -186,34 +153,9 @@ class ImplicitSymbolsAdderVisitor(ASTBaseVisitor):
         if not block.symbol_defs.contains_local(TIMESTEP_SYMBOL_NAME):
             block.symbol_defs.append(symbol_def)
 
-    def _find_shared_parent_table(self, node):
-        """
-        Find the shared parent symbol table when there's no global_constants block.
-        All blocks should share the same parent table created by SymbolsTablesBuilderVisitor.
-        """
-        # Check various blocks to find the parent table
-        blocks_to_check = []
-        if node.lattices:
-            blocks_to_check.append(node.lattices)
-        if node.initializers:
-            blocks_to_check.extend(node.initializers)
-        if node.dynamics:
-            blocks_to_check.extend(node.dynamics)
-        if node.gauges:
-            blocks_to_check.extend(node.gauges)
-        if node.geometry:
-            blocks_to_check.append(node.geometry)
-        
-        for block in blocks_to_check:
-            if hasattr(block, 'symbol_defs') and block.symbol_defs and hasattr(block.symbol_defs, 'parent_table'):
-                return block.symbol_defs.parent_table
-        
-        return None
-    
     def _add_dimension_constants_to_table(self, symbol_table):
         """
-        Add Nx, Ny, Nz constants directly to a symbol table.
-        Used when there's no global_constants block.
+        Add Nx, Ny, Nz constants to Program_N.symbol_defs.
         """
         # Add dimension constants based on actual dimensionality
         for i, dim_name in enumerate(active_dimension_names(self.dimensionality)):

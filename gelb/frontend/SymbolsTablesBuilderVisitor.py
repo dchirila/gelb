@@ -5,7 +5,6 @@ from gelb.frontend.implicit_symbols import (
     dimensionality_from_program,
     implicit_symbols_for_block,
 )
-from gelb.frontend.visitor_mixins import SymbolTableUtilityMixin
 from gelb.gelb_ast.ASTNodes import *
 from gelb.frontend.SymbolsTable import SymbolsTable
 from gelb.gelb_ast.SymbolDefinition import SymbolDefinition
@@ -17,7 +16,7 @@ from gelb.utils.exceptions import (
 )
 
 
-class SymbolsTablesBuilderVisitor(ASTBaseVisitor, SymbolTableUtilityMixin):
+class SymbolsTablesBuilderVisitor(ASTBaseVisitor):
     """
     Concrete visitor for adding the symbol_defs tables to the AST nodes which
     need them.

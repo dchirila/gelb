@@ -468,10 +468,6 @@ class TypePromotionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         """Boolean literals don't need promotion."""
         return node
     
-    def visitStringLiteral_N(self, node: StringLiteral_N, ast_root_node: Program_N):
-        """String literals don't need promotion."""
-        return node
-    
     def visitIdentifier_N(self, node: Identifier_N, ast_root_node: Program_N):
         """Identifiers don't need promotion."""
         return node
@@ -689,20 +685,4 @@ class TypePromotionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
     def visitBroadcastNode_N(self, node: BroadcastNode_N, ast_root_node: Program_N):
         """Pass through broadcast nodes."""
         node.scalar_expr = self.visit(node.scalar_expr, ast_root_node)
-        return node
-
-    def visitLatticeInstaStmt_N(self, node: LatticeInstaStmt_N, ast_root_node: Program_N):
-        """Process expressions in lattice instantiation."""
-        # Visit dimension and q parameters if they are expressions
-        if node.d is not None:
-            node.d = self.visit(node.d, ast_root_node)
-        if node.q is not None:
-            node.q = self.visit(node.q, ast_root_node)
-        
-        # Visit grid_size and periodicity if present
-        if hasattr(node, 'grid_size') and node.grid_size is not None:
-            node.grid_size = self.visit(node.grid_size, ast_root_node)
-        if hasattr(node, 'periodicity') and node.periodicity is not None:
-            node.periodicity = self.visit(node.periodicity, ast_root_node)
-        
         return node

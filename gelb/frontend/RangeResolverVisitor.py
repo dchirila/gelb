@@ -107,26 +107,7 @@ class RangeResolverVisitor(ASTBaseVisitor, BinaryOperationMixin, ProgramTraversa
             self.in_dfs_range = False
             self.current_lattice_name = None
 
-    def visitRectSelOfLatticeInDFs_N(self, node, ast_root_node):
-        # Same as above
-        num_ranges = len(node.element_ranges)
-
-        # Process spatial ranges (all but the last)
-        for i in range(num_ranges - 1):
-            self.current_dimension = i
-            self.visit(node.element_ranges[i], ast_root_node)
-        self.current_dimension = None
-
-        # Process DFs range (the last element)
-        if num_ranges > 0:
-            lattice_name = node.lattice_name
-            if isinstance(lattice_name, Identifier_N):
-                lattice_name = lattice_name.name
-            self.current_lattice_name = lattice_name
-            self.in_dfs_range = True
-            self.visit(node.element_ranges[-1], ast_root_node)
-            self.in_dfs_range = False
-            self.current_lattice_name = None
+    visitRectSelOfLatticeInDFs_N = visitRectSelOfLatticeOutDFs_N
         
     def visitRectSelOfArrayElems_N(self, node, ast_root_node):
         # Process array dimensions
@@ -189,10 +170,6 @@ class RangeResolverVisitor(ASTBaseVisitor, BinaryOperationMixin, ProgramTraversa
         
     def visitBoolLiteral_N(self, node, ast_root_node):
         # BoolLiteral nodes don't need modification
-        return node
-        
-    def visitStringLiteral_N(self, node, ast_root_node):
-        # StringLiteral nodes don't need modification
         return node
         
     def visitIdentifier_N(self, node, ast_root_node):
@@ -279,13 +256,3 @@ class RangeResolverVisitor(ASTBaseVisitor, BinaryOperationMixin, ProgramTraversa
 
     def visitArray4DLiteral_N(self, node, ast_root_node):
         return self.visitArray1DLiteral_N(node, ast_root_node)
-
-    # Default handler for expressions without ranges
-    def visitExpr_N(self, node, ast_root_node):
-        # For any expression we don't specifically handle,
-        # just visit its children if they are AST nodes
-        for child in node.get_children():
-            if child is not None and hasattr(child, '__class__') and \
-               child.__class__.__name__.endswith('_N'):
-                self.visit(child, ast_root_node)
-        return node

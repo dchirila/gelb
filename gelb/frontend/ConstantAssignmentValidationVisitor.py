@@ -3,14 +3,12 @@
 from gelb.frontend.ASTBaseVisitor import ASTBaseVisitor
 from gelb.frontend.visitor_mixins import (
     ProgramTraversalMixin,
-    SymbolTableUtilityMixin,
 )
 from gelb.utils.exceptions import GeLBExConstantAssignment
 
 
 class ConstantAssignmentValidationVisitor(
     ASTBaseVisitor,
-    SymbolTableUtilityMixin,
     ProgramTraversalMixin,
 ):
     """
@@ -203,14 +201,6 @@ class ConstantAssignmentValidationVisitor(
         """Visit simulation description statement (no validation needed)."""
         return node
 
-    def visitSetGridSizeStmt_N(self, node, ast_root_node):
-        """Visit set grid size statement (no validation needed)."""
-        return node
-
-    def visitSetGridPeriodicityStmt_N(self, node, ast_root_node):
-        """Visit set grid periodicity statement (no validation needed)."""
-        return node
-
     # Expression nodes - needed when traversing RHS of assignments
     def visitIdentifier_N(self, node, ast_root_node):
         """Visit identifier (no validation needed)."""
@@ -240,10 +230,6 @@ class ConstantAssignmentValidationVisitor(
         """Visit boolean literal (no validation needed)."""
         return node
 
-    def visitStringLiteral_N(self, node, ast_root_node):
-        """Visit string literal (no validation needed)."""
-        return node
-
     # Array and lattice selections - needed when traversing RHS
     def visitRectSelOfArrayElems_N(self, node, ast_root_node):
         """Visit rectangular selection of array elements."""
@@ -259,10 +245,6 @@ class ConstantAssignmentValidationVisitor(
 
     def visitRange_N(self, node, ast_root_node):
         """Visit range node."""
-        return node
-
-    def visitRangePlaceholder_N(self, node, ast_root_node):
-        """Visit range placeholder (no validation needed)."""
         return node
 
     # Binary operations - needed for complex expressions in RHS
