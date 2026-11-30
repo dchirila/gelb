@@ -6,6 +6,8 @@ checks, and scalar lattice-access hooks for __ldg/__stwt cache hints.
 
 from __future__ import annotations
 
+from gelb.type_table import UnifiedTypeTable
+
 from gelb.backends.highway.addressing import AxisOffset, LatticeAddress
 from gelb.backends.highway.common import (
     _lname,
@@ -44,8 +46,7 @@ class CudaTilingEmitMixin:
             tile_cells *= (b + 2)
         total = 0
         for info in self._lattice_info.values():
-            cpp_dtype = _TYPE_MAP[info['dtype']]
-            elt_bytes = 8 if cpp_dtype == 'double' else 4
+            elt_bytes = UnifiedTypeTable.bits[info['dtype']] // 8
             total += tile_cells * info['q'] * elt_bytes
         return total
 
@@ -216,8 +217,7 @@ class CudaTilingEmitMixin:
             # __shared__ tile dims slowest-to-fastest:
             # 1D: [Q][BX+2]; 2D: [Q][BY+2][BX+2];
             # 3D: [Q][BZ+2][BY+2][BX+2].  Matches the global
-            # storage's [...y][x] orientation so the body
-            # substitution stays mechanical.
+            # storage's [...y][x] orientation used by the load hook.
             if self._d == 1:
                 sh_dims = f'[{q}][{tile_dims[0]}]'
                 ptr_trail = f'[{tile_dims[0]}]'
@@ -233,9 +233,8 @@ class CudaTilingEmitMixin:
                 # Reinterpret a per-lattice slice of the dynamic
                 # shared buffer as the typed multi-D array.
                 # ``s_<lname>[df][...lz...][lx]`` then works
-                # exactly as for the static case, so the body
-                # substitution stays mechanical.
-                elt_bytes = 8 if cpp_dtype == 'double' else 4
+                # exactly as for the static case in the load hook.
+                elt_bytes = UnifiedTypeTable.bits[info['dtype']] // 8
                 lattice_bytes = tile_cells * q * elt_bytes
                 self._emit(
                     f'auto s_{lname} = reinterpret_cast<{cpp_dtype}'
