@@ -218,7 +218,12 @@ at run time.
 Each spatial index is relative to the current cell: its own
 coordinate plus or minus a constant integer (``x``, ``x + 2``, or
 an expression that simplifies to that form), with the coordinates
-in the order ``x, y, z``.
+in the order ``x, y, z``. The offset may use literal integers, global
+or earlier block-local integer constants, ``-D`` overrides, ``Nx``/``Ny``/``Nz``,
+elements of constant integer arrays, constant integer arithmetic and casts,
+or pure function calls with constant arguments. A ``real`` or ``bool`` value
+needs an explicit integer cast, such as ``int(1.0)`` or ``int(EX[1])``.
+Absolute coordinates and run-time offsets are refused.
 The compiler rejects any other index (``2 * x``, ``N - 1 - x``,
 ``y`` in the ``x`` position) with a message pointing at it: a
 stencil is a fixed displacement from the executing cell, and those
