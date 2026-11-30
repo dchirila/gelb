@@ -20,6 +20,10 @@ versions follow upstream end of life and can change in any release.
 
 ### Changed
 
+- Integral `real` literals in lattice spatial offsets, such as `x + 1.0`,
+  now require an explicit integer cast (`x + int(1.0)`). These undocumented
+  offsets previously compiled, with a legacy-extension warning from gfortran.
+
 - On `cpu_highway` with the SoA and CBT layouts, a block in which `&&` or
   `||` combines a comparison that depends on the cell (on `x` or on a
   lattice value) is now vectorized: an operand that is the same in every
@@ -61,6 +65,18 @@ versions follow upstream end of life and can change in any release.
   type, and so do `real` and `real64`.
 
 ### Fixed
+
+- Minimum signed 64-bit spatial offsets select the correct periodic cell on
+  CUDA. Constant offset arithmetic preserves declared narrow widths and rejects
+  offsets whose coordinate sum would overflow signed 64-bit integers.
+- Wall-axis validation bounds its work by the grid size, including for very
+  large spatial offsets.
+
+- `gpu_cuda_cpp --cuda-tiled` counts shared-memory tile bytes in the lattice's
+  element width, fixing allocations for `int`/`int64`, `int8`, `int16` and `bool`.
+- Lattice spatial offsets accept compile-time integer constant expressions
+  on every backend, including named constants, constant array elements and
+  pure calls with constant arguments.
 
 - On `cpu_highway` with the SoA and CBT layouts, a block that stores a
   per-cell comparison into a local `array[bool, N]`, in the declaration
