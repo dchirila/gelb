@@ -572,3 +572,293 @@ class TestDeduplicationGauge:
         bs = stencils.blocks["Out"]
         assert len(bs.reads) == 1
         assert bs.reads[0].df_index == 0
+
+
+_OFFSET_CONSTANTS = """
+global_constants {
+    const int K = 1; const int Z = 0; const int BIG = 9223372036854775807;
+    const real R = 1.0; const bool B = true;
+    const array[int, 3] EX = {0, 1, -1};
+    const array[real, 2] RX = {0.0, 1.0};
+    const array[int, {2, 2}] M = {{0, 1}, {-1, 0}};
+}
+function Step(int a) -> (int r) { const int c = 1; r = a * c; }
+"""
+
+
+def _constant_offset_program(index, local='', write=False):
+    source = minimal_gelb_program_2d(dynamic_content=(
+        local + (f'f.out[{index}, y | 0] = f.in[x, y | 0];' if write else
+                 f'f.out[x, y | 0] = f.in[{index}, y | 0];')))
+    constants, functions = _OFFSET_CONSTANTS.split('function Step', 1)
+    source = source.replace('const int N = 32;', 'const int N = 32;' + constants.split('{', 1)[1].rsplit('}', 1)[0])
+    return source.replace('{false, false}', '{true, true}').replace('lattice f(2, 9,', 'lattice f(2, 1,') + 'function Step' + functions
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('index,offset,local', [
+    ('x - K', -1, ''), ('x + (K + 1)', 2, ''), ('x + 2 * K', 2, ''),
+    ('x + (K - K)', 0, ''), ('x - (-K)', 1, ''), ('(x + K) - K', 0, ''),
+    ('K + x', 1, ''), ('1 * x - K', -1, ''), ('(K - K) * y + x', 0, ''),
+    ('x + 3 / (K + 1)', 1, ''), ('x + K^2', 1, ''), ('x + abs(-K)', 1, ''),
+    ('x + min(K, 2)', 1, ''), ('x + max(K, 0)', 1, ''), ('x + mod(3, 2)', 1, ''),
+    ('x + int(1.0)', 1, ''), ('x + int(R)', 1, ''), ('x + int(RX[1])', 1, ''),
+    ('x + int(B)', 1, ''), ('x + int8(K)', 1, ''), ('x + int16(K)', 1, ''),
+    ('x + int32(K)', 1, ''), ('x + int64(K)', 1, ''), ('x + EX[K]', 1, ''),
+    ('x + M[0, K]', 1, ''), ('x + Step(Step(K))', 1, ''),
+    ('x + step', 1, 'const int step = Step(1);'),
+    ('x + local[1]', 1, 'const array[int, 2] local = {0, 1};'),
+    ('x + (Nx - Nx + 1)', 1, ''), ('x - step', -1, 'const int step = Nx - Nx + 1;'),
+])
+@pytest.mark.parametrize('write', [False, True])
+def test_constant_spatial_offsets(index, offset, local, profile, write):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.frontend.ASTInvariantValidator import check_stage2
+    result = compile_source(_constant_offset_program(index, local, write),
+                            getattr(PipelineProfile, profile),
+                            PipelineOptions(require_stencils=True))
+    check_stage2(result.ast)
+    block = result.stencils.blocks['Dyn']
+    assert (block.write_offsets if write else block.read_offsets) == {(offset, 0)}
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('index,local', [
+    ('x + 1.0', ''), ('x + R', ''), ('x + RX[1]', ''), ('x + B', ''),
+    ('0', ''), ('K', ''), ('Nx - 1', ''), ('2 * x', ''), ('-x', ''),
+    ('x * x', ''), ('x + y', ''), ('y', ''), ('x:x + K', ''),
+    ('x + t', ''), ('x + mod(t, 2)', ''), ('x + mod(x, 2)', ''),
+    ('x + k', 'int k = 1;'), ('x + Step(k)', 'int k = 1;'),
+    ('x + int(random())', ''),
+])
+def test_noninteger_or_runtime_spatial_offsets_are_refused(index, local, profile):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    with pytest.raises(GeLBExStencilError, match='compile-time integer'):
+        compile_source(_constant_offset_program(index, local), getattr(PipelineProfile, profile),
+                       PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('index,message', [
+    ('x + 1 / Z', 'Division by zero'), ('x + mod(K, Z)', 'mod by zero'),
+    ('x + (BIG + 1)', 'integer overflow'), ('x + int(1.0e30)', 'conversion'),
+    ('x + EX[99]', 'outside'),
+])
+@pytest.mark.parametrize('write', [False, True])
+def test_spatial_offset_arithmetic_errors_are_located(index, message, profile, write):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.utils.exceptions import GeLBExTypeError
+    with pytest.raises(GeLBExTypeError, match=message):
+        compile_source(_constant_offset_program(index, write=write), getattr(PipelineProfile, profile),
+                       PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('width', ['int', 'int64', 'int32', 'int16', 'int8'])
+@pytest.mark.parametrize('value', [-1, 0, 2])
+def test_spatial_offset_uses_overridden_integer_width(profile, width, value):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.frontend.ASTInvariantValidator import check_stage2
+    source = _constant_offset_program('x - K').replace('const int K = 1;', f'const {width} K = 1;')
+    result = compile_source(source, getattr(PipelineProfile, profile),
+                            PipelineOptions(defines=(f'K={value}',), require_stencils=True))
+    check_stage2(result.ast)
+    assert result.stencils.blocks['Dyn'].read_offsets == {(-value, 0)}
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+def test_recursive_spatial_offset_is_a_located_error(profile):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.utils.exceptions import GeLBException
+    source = _constant_offset_program('x + Step(1)').replace('r = a * c;', 'r = Step(a);')
+    with pytest.raises(GeLBException, match='recurs'):
+        compile_source(source, getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('index,offset', [('x + K', 1), ('x - K', -1), ('x + (K - K)', 0)])
+def test_normalized_spatial_bound_keeps_sharing_and_coordinate_metadata(index, offset):
+    from gelb.frontend.ASTInvariantValidator import _walk
+    from gelb.gelb_ast.ASTNodes import RectSelOfLatticeInDFs_N, Identifier_N, Add_N, Sub_N
+    ast = get_typed_ast(_constant_offset_program(index))
+    selection = next(node for node, _, _, _ in _walk(ast.dynamics)
+                     if isinstance(node, RectSelOfLatticeInDFs_N))
+    bounds = selection.element_ranges[0]
+    code_range = bounds.code_range
+    fold_constants(ast)
+    assert bounds.low is bounds.high
+    assert bounds.code_range is code_range
+    coord = bounds.low if offset == 0 else bounds.low.left
+    assert isinstance(coord, Identifier_N) and coord.name == 'x'
+    assert coord.symbol_tag == 'implicit lattice coordinate'
+    assert coord.inferred_type is None and coord.canonical_type is None
+    if offset:
+        assert isinstance(bounds.low, Add_N if offset > 0 else Sub_N)
+        assert bounds.low.right.value == abs(offset)
+        assert bounds.low.right.inferred_type is None
+        assert bounds.low.inferred_type is None
+
+
+@pytest.mark.parametrize('index', ['x', 'x - 1', 'x + 2', 'x + 2 - 1', 'x - (-1)', '2 + x'])
+def test_literal_spatial_bound_is_left_untouched(index):
+    from gelb.frontend.ASTInvariantValidator import _walk
+    from gelb.gelb_ast.ASTNodes import RectSelOfLatticeInDFs_N
+    ast = get_typed_ast(_constant_offset_program(index))
+    selection = next(node for node, _, _, _ in _walk(ast.dynamics)
+                     if isinstance(node, RectSelOfLatticeInDFs_N))
+    bounds = selection.element_ranges[0]
+    original = bounds.low
+    fold_constants(ast)
+    assert bounds.low is original and bounds.high is original
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('call,definition', [
+    ('Missing(1)', ''),
+    ('Pair(1)', 'function Pair(int a) -> (int r, int s) { r = a; s = a; }'),
+    ('Draw(1)', 'function Draw(int a) -> (int r) { r = int(random()); }'),
+    ('Read(1)', 'function Read(int a) -> (int r) { r = f.in[x, y | 0]; }'),
+])
+def test_invalid_spatial_offset_calls_are_located(profile, call, definition):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.utils.exceptions import GeLBException
+    with pytest.raises(GeLBException):
+        compile_source(_constant_offset_program('x + ' + call) + definition,
+                       getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('dims', [1, 2, 3])
+@pytest.mark.parametrize('phase', ['Init', 'Dyn', 'Gauge'])
+def test_constant_offsets_in_all_block_contexts_and_dimensions(profile, dims, phase):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.frontend.ASTInvariantValidator import check_stage2
+    axes = 'xyz'[:dims]
+    here = ', '.join(axes)
+    shifted = ', '.join(axis + ' + step' for axis in axes)
+    shape = '8, true' if dims == 1 else '{' + ', '.join(['8'] * dims) + '}, {' + ', '.join(['true'] * dims) + '}'
+    local = 'const int step = ' + ('Nx', 'Ny', 'Nz')[dims - 1] + ' - 7;'
+    init = f'f.out[{here} | :] = 0;'
+    dynamic = f'f.out[{here} | :] = f.in[{here} | :];'
+    gauge = f'value = sum(f.in[{here} | :]);'
+    if phase == 'Init':
+        init = local + f'f.out[{shifted} | :] = 0;'
+    elif phase == 'Dyn':
+        dynamic = local + f'f.out[{here} | :] = f.in[{shifted} | :];'
+    else:
+        gauge = local + f'value = sum(f.in[{shifted} | :]);'
+    source = f'''simulation_description("constant spatial ranges");
+    lattices {{ lattice f({dims}, 2, int, {shape}); }}
+    initializer Init {{ {init} }}
+    dynamic Dyn {{ {dynamic} }}
+    gauge Gauge -> (int value) {{ {gauge} }}
+    node_classes {{ node_class B(Init, Dyn, Gauge); }}
+    geometry {{ nodes[{', '.join([':'] * dims)}] = B; }}'''
+    result = compile_source(source, getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+    check_stage2(result.ast)
+    block = result.stencils.blocks[phase]
+    assert (block.write_offsets if phase == 'Init' else block.read_offsets) == {(1,) * dims}
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('write', [False, True])
+@pytest.mark.parametrize('expression,local,offset', [
+    ('int(A + Small) - 16777216', 'const real32 A = 16777216.0; const real32 Small = 1.0;', 0),
+    ('int(real32(16777216.0) + real32(1.0)) - 16777216', '', 0),
+    ('int8(200)', '', -56),
+])
+def test_spatial_constants_preserve_evaluation_width(profile, write, expression, local, offset):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    result = compile_source(_constant_offset_program('x + (' + expression + ')', local, write),
+                            getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+    block = result.stencils.blocks['Dyn']
+    assert (block.write_offsets if write else block.read_offsets) == {(offset, 0)}
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('write', [False, True])
+@pytest.mark.parametrize('width,value,expression', [
+    ('int8', '100', 'A + A'), ('int16', '30000', 'A + A'),
+    ('int32', '2000000000', 'A + A'), ('int8', '-128', '-A'),
+    ('int8', '-128', 'abs(A)'), ('int8', '100', 'A * A'),
+    ('int8', '100', '-A - A'), ('int8', '100', 'int8(A + 27) + int8(1)'),
+])
+def test_narrow_spatial_arithmetic_overflow_is_located(profile, write, width, value, expression):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.utils.exceptions import GeLBExTypeError
+    with pytest.raises(GeLBExTypeError, match='integer overflow'):
+        compile_source(_constant_offset_program('x + (' + expression + ')',
+                       f'const {width} A = {value};', write), getattr(PipelineProfile, profile),
+                       PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('write', [False, True])
+@pytest.mark.parametrize('expression,accepted', [
+    ('-BIG - 1', True), ('-BIG - 2', False),
+    ('BIG - 16', True), ('BIG - 15', False), ('BIG', False), ('BIG + 1', False),
+    ('(-9223372036854775807 - 1)', True), ('9223372036854775807', False),
+])
+def test_spatial_offset_coordinate_sum_fits_int64(profile, write, expression, accepted):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.utils.exceptions import GeLBExTypeError
+    source = _constant_offset_program('x + ' + expression, write=write).replace(
+        'const int N = 32;', 'const int N = 17;')
+    if accepted:
+        result = compile_source(source, getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+        expected = -(1 << 63) if expression.startswith('-') or expression.startswith('(') else (1 << 63) - 17
+        block = result.stencils.blocks['Dyn']
+        assert (block.write_offsets if write else block.read_offsets) == {(expected, 0)}
+    else:
+        with pytest.raises(GeLBExTypeError, match='integer overflow'):
+            compile_source(source, getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('write', [False, True])
+@pytest.mark.parametrize('index', ['K2 * x', 'Nx - 1 - x', 'y + K'])
+def test_named_spatial_coordinate_must_be_matching_unit_axis(profile, write, index):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    with pytest.raises(GeLBExStencilError, match='compile-time integer'):
+        compile_source(_constant_offset_program(index, 'const int K2 = 2;', write),
+                       getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('write', [False, True])
+@pytest.mark.parametrize('expression,local,message', [
+    ('C16[0] + C16[1]', 'const array[int16, 2] C16 = {30000, 30000};', 'integer overflow'),
+    ('int(H32 * H32 * 1.0e-39)', 'const real32 H32 = 1.0e20;', 'conversion'),
+])
+def test_spatial_array_and_real32_arithmetic_keep_declared_width(profile, write, expression, local, message):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.utils.exceptions import GeLBExTypeError
+    with pytest.raises(GeLBExTypeError, match=message):
+        compile_source(_constant_offset_program('x + (' + expression + ')', local, write),
+                       getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+def test_nested_recursive_spatial_call_is_checked_before_evaluation(profile):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.utils.exceptions import GeLBException
+    source = _constant_offset_program('x + Step(Rec(1))') + '''
+    function Rec(int argument) -> (int answer) { answer = Rec(argument); }
+    '''
+    with pytest.raises(GeLBException, match='recurs'):
+        compile_source(source, getattr(PipelineProfile, profile), PipelineOptions(require_stencils=True))
+
+
+@pytest.mark.parametrize('axis,extent', [('x', 17), ('y', 23)])
+def test_spatial_offset_limit_uses_selected_axis_extent(axis, extent):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile, PipelineOptions
+    from gelb.utils.exceptions import GeLBExTypeError
+    for delta, accepted in [(extent - 1, True), (extent - 2, False)]:
+        source = _constant_offset_program('x').replace('{N, N}', '{17, 23}')
+        source = source.replace('f.in[x, y | 0]',
+                                f'f.in[{"x + BIG - " + str(delta) if axis == "x" else "x"}, '
+                                f'{"y + BIG - " + str(delta) if axis == "y" else "y"} | 0]')
+        if accepted:
+            compile_source(source, PipelineProfile.CODEGEN, PipelineOptions(require_stencils=True))
+        else:
+            with pytest.raises(GeLBExTypeError, match='integer overflow'):
+                compile_source(source, PipelineProfile.CODEGEN, PipelineOptions(require_stencils=True))

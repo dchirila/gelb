@@ -487,3 +487,24 @@ class TestCrossNCDFCoverage:
         stencils, geometry = _extract_with_geometry(
             minimal_gelb_program_2d())
         validate_cross_nc_df_coverage(stencils, geometry)  # no raise
+
+
+@pytest.mark.parametrize('offset', [-(1 << 63), -100000000, 100000000])
+def test_wall_offset_checks_only_existing_grid_cells(monkeypatch, offset):
+    from gelb.midware import stage2_midware
+    original = stage2_midware._nc_at_boundary
+
+    def bounded_check(geometry, name, axis, unsafe):
+        # Fail before iterating if the unsafe set includes nonexistent cells.
+        assert unsafe.start >= 0
+        assert unsafe.stop <= 8
+        return original(geometry, name, axis, unsafe)
+
+    monkeypatch.setattr(stage2_midware, '_nc_at_boundary', bounded_check)
+    source = _custom_2d_program(
+        initializer_content='f.out[x, y | :] = 0;',
+        dynamic_content=f'f.out[x, y | :] = f.in[x + ({offset}), y | :];',
+        geometry_content='nodes[:, :] = BULK;',
+    )
+    with pytest.raises(GeLBExStencilError, match='Out-of-bounds lattice access'):
+        _check_walls(source)

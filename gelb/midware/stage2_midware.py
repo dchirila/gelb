@@ -255,9 +255,9 @@ def validate_boundary_access(stencils: ProgramStencils, geometry) -> None:
                     # Non-periodic dimension with non-zero offset
                     gs = lat_meta.grid_size[d_idx]
                     if offset < 0:
-                        unsafe = range(0, abs(offset))
+                        unsafe = range(0, min(gs, -offset))
                     else:
-                        unsafe = range(gs - offset, gs)
+                        unsafe = range(max(0, gs - offset), gs)
 
                     if _nc_at_boundary(geometry, nc.name, d_idx, unsafe):
                         dim_name = COORDINATE_SYMBOL_NAMES[d_idx] \

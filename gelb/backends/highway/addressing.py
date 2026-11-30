@@ -53,7 +53,8 @@ class AxisOffset:
         if not self.offset:
             return base
         op, offset = ('-', -self.offset) if self.subtract else ('+', self.offset)
-        inner = f'{base} {op} ({offset})'
+        inner = (f'{base} + ((-9223372036854775807LL - 1LL))'
+                 if self.offset == -(1 << 63) else f'{base} {op} ({offset})')
         if self.policy == 'wrap':
             return f'((({inner}) % {self.size} + {self.size}) % {self.size})'
         if self.policy == 'clamp':

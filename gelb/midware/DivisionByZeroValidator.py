@@ -167,7 +167,8 @@ class DivisionByZeroValidator(ASTBaseVisitor, ProgramTraversalMixin):
         return node
     
     def visitLatticeOutSelectionAssignmentStmt_N(self, node: LatticeOutSelectionAssignmentStmt_N, ast_root_node: Program_N):
-        """Check right side of lattice assignment."""
+        """Check spatial indices as well as the stored value."""
+        self.visit(node.lhs, ast_root_node)
         self.visit(node.rhs, ast_root_node)
         return node
     
@@ -346,12 +347,15 @@ class DivisionByZeroValidator(ASTBaseVisitor, ProgramTraversalMixin):
     # Lattice and array selection nodes (no division possible)
     
     def visitRectSelOfLatticeInDFs_N(self, node, ast_root_node: Program_N):
-        """Lattice input selections don't contain division."""
+        """Validate constant divisors in spatial indices."""
+        for bounds in node.element_ranges.elements[:-1]:
+            for bound in (bounds.low, bounds.high):
+                if bound is not None:
+                    self.visit(bound, ast_root_node)
         return node
     
     def visitRectSelOfLatticeOutDFs_N(self, node, ast_root_node: Program_N):
-        """Lattice output selections don't contain division."""
-        return node
+        return self.visitRectSelOfLatticeInDFs_N(node, ast_root_node)
     
     def visitRectSelOfArrayElems_N(self, node, ast_root_node: Program_N):
         """Array selections don't contain division."""

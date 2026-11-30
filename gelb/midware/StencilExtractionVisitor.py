@@ -65,9 +65,6 @@ def affine_index(expr) -> tuple[dict[str, int], int] | None:
         return ({expr.name: 1}, 0) if expr.name in _DIM_NAMES else None
     if isinstance(expr, IntLiteral_N):
         return ({}, int(expr.value))
-    if isinstance(expr, RealLiteral_N):
-        value = float(expr.value)
-        return ({}, int(value)) if value.is_integer() else None
     if isinstance(expr, UnaryMinusExpr_N):
         inner = affine_index(expr.value)
         if inner is None:
