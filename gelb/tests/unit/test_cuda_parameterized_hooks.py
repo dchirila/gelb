@@ -86,7 +86,7 @@ def test_gauge_hook_changes_only_the_device_buffer_fill():
         assert f'gelb_buf_{name}_d[g_y][g_x] = g_{name};' in gauge
         assert f'gelb_buf_{name}[' not in gauge
         assert re.search(rf'double gelb_buf_{name}\[', code)
-        assert re.search(rf'nc_put_vara_double\([^;]+gelb_buf_{name}', code)
+        assert re.search(rf'nc_put_vara_double\([^;]+\(gelb_buf_{name}\)\)\)', code)
 
 
 @pytest.mark.parametrize('block,dynamic', [(32, False), (256, True)])
@@ -216,3 +216,37 @@ def test_rolled_slice_store_composes_both_cache_hints():
     assert 'for (int gelb_df = 0;' in body
     stores = [line for line in body.splitlines() if '__stwt(' in line]
     assert stores and all('__ldg(' in line and 'gelb_df' in line for line in stores)
+
+
+@pytest.mark.parametrize('coarsening', [1, 4])
+def test_every_dynamic_store_uses_streaming_hint(coarsening):
+    code = generator(program('f.out[x, y | :] = f.in[x - 1, y | :];'),
+                     cuda_coarsening=coarsening, cuda_ldg=True, cuda_stwt=True).generate()
+    body, = [body for name, body in kernels(code) if '_dyn_' in name]
+    assert '__ldg(' in body and '__stwt(' in body
+    assert not re.search(r'\w+_storage\[[^;\n]*_new[^;\n]*\]\s*=', body)
+
+
+@pytest.mark.parametrize('dtype,size', [('bool', 1), ('int8', 1), ('int16', 2),
+                                       ('int32', 4), ('int', 8), ('real32', 4), ('real', 8)])
+@pytest.mark.parametrize('block', [32, 256, 512, 1024])
+def test_shared_tile_bytes_and_dynamic_launch(dtype, size, block):
+    source = f'''simulation_description("typed shared tiles");
+    lattices {{ lattice n(2, 4, {dtype}, {{1200, 12}}, {{true, true}}); }}
+    initializer I {{ n.out[x, y | :] = {'true' if dtype == 'bool' else '1'}; }}
+    dynamic D {{ n.out[x, y | :] = n.in[x - 1, y + 1 | :]; }}
+    gauge G -> ({dtype} value) {{ value = n.in[x, y | 0]; }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:, :] = B; }}'''
+    gen = generator(source, cuda_tiled=True, cuda_block_size=block)
+    code = gen.generate()
+    expected = (block + 2) * 3 * 4 * size
+    assert gen._shared_tile_bytes() == expected
+    dynamic = expected > 49152
+    assert ('extern __shared__' in code) is dynamic
+    assert ('cudaFuncSetAttribute' in code) is dynamic
+    if dynamic:
+        assert re.search(r'cudaFuncSetAttribute\([^;]*\b' + str(expected) + r'\)', code)
+        assert re.search(r'<<<[^>]*\b' + str(expected) + r'>>>', code)
+    else:
+        assert f's_n[4][3][{block + 2}]' in code

@@ -377,3 +377,36 @@ def test_cuda_cache_hints_and_shared_tiles_preserve_strict_bits(tmp_path, progra
         if name == 'ldg_stwt' and program in ('direct', 'bounce'):
             stores = [line for line in dyn.splitlines() if '__stwt(' in line]
             assert stores and all('__ldg(' in line for line in stores)
+
+
+@pytest.mark.gpu
+@requires_gpu_cuda_cpp_compiler
+@pytest.mark.parametrize('dtype', ['int', 'int8', 'int16', 'int32', 'real32', 'bool'])
+def test_typed_shared_tiles_preserve_untiled_bits(tmp_path, dtype):
+    """All tile widths retain strict bits across static and dynamic allocation."""
+    initial = 'mod(x + 3 * y, 50) > 25' if dtype == 'bool' else 'mod(x + 3 * y, 50)'
+    source = f'''simulation_description("typed tile bytes");
+    lattices {{ lattice n(2, 4, {dtype}, {{1200, 12}}, {{true, true}}); }}
+    initializer I {{ n.out[x, y | :] = {initial}; }}
+    dynamic D {{
+        n.out[x, y | 0] = n.in[x - 1, y | 0];
+        n.out[x, y | 1] = n.in[x, y + 1 | 1];
+        n.out[x, y | 2] = n.in[x + 1, y - 1 | 2];
+        n.out[x, y | 3] = n.in[x + 1, y + 1 | 3];
+    }}
+    gauge G -> ({dtype} a, {dtype} b, {dtype} c, {dtype} d) {{
+        a = n.in[x, y | 0]; b = n.in[x, y | 1];
+        c = n.in[x, y | 2]; d = n.in[x, y | 3];
+    }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:, :] = B; }}'''
+    reference = None
+    for block in (None, 32, 256, 512, 1024):
+        args = () if block is None else ('--cuda-tiled', '--cuda-block-size', str(block))
+        with _run(tmp_path / str(block), source, 'gpu_cuda_cpp',
+                  run_args=('--strict-fp', *args)) as nc:
+            bits = {key: (var.dtype.str, var.shape, np.asarray(var[:]).tobytes())
+                    for key, var in nc.variables.items()}
+        if reference is None:
+            reference = bits
+        assert bits == reference, block
