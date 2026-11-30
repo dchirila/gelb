@@ -193,13 +193,6 @@ class GeLBViewMainWindow(QMainWindow):
             self.removeDockWidget(dock)
             dock.deleteLater()
 
-    def raise_plot(self, plot_id):
-        """Bring a plot dock to the front."""
-        dock = self._plot_docks.get(plot_id)
-        if dock is not None:
-            dock.raise_()
-            dock.setFocus()
-
     # ------------------------------------------------------------------
     # Menu callbacks
     # ------------------------------------------------------------------

@@ -60,15 +60,6 @@ def ensure_input_file_exists_and_get_full_path(input_file):
     raise exceptions.GeLBExCouldNotFindInputFile(input_file, suggest_files)
 
 
-def cleanup_antlr4_generated_files(output_dir):
-    files_to_remove = ["GeLB.interp", "GeLB.tokens", "GeLBLexer.interp", "GeLBLexer.py",
-                       "GeLBLexer.tokens", "GeLBParser.py", "GeLBListener.py", "GeLBVisitor.py"]
-    for file in files_to_remove:
-        file_path = os.path.join(output_dir, file)
-        if os.path.exists(file_path):
-            os.remove(file_path)
-
-
 def ensure_python3_package_is_present(package_name):
     """
     Generic utility-function, for checking that a Python3 package required by

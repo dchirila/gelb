@@ -189,7 +189,7 @@ class CudaCppCodeGenerator(
         self._cuda_stwt: bool = bool(cuda_stwt)
         # PMPP Sec. 8.3 shared-memory tiling for the dyn kernel.  The
         # constructor only records the flag; codegen kicks in inside
-        # ``_emit_kernel_for_block`` (tile load + body substitution)
+        # ``_emit_kernel_for_block`` (tile loading and body emission hooks)
         # and ``_emit_main_header`` (cudaFuncSetAttribute opt-in for
         # 3D when shared per-block exceeds 48 KB).  Scope checks keep
         # unsupported program shapes on the normal non-tiled path.
@@ -323,7 +323,7 @@ class CudaCppCodeGenerator(
         # reduction helpers are templates and accept either type.
 
     # ------------------------------------------------------------------
-    # AST scanning helpers used by the scope guard
+    # CUDA emission hooks
     # ------------------------------------------------------------------
 
     def _constexpr_array_qualifier(self) -> str:

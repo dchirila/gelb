@@ -1494,10 +1494,6 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         """Boolean literals are already constants."""
         return node
     
-    def visitStringLiteral_N(self, node: StringLiteral_N, ast_root_node: Program_N):
-        """String literals are already constants."""
-        return node
-    
     def visitIdentifier_N(self, node: Identifier_N, ast_root_node: Program_N):
         """Replace constant identifiers with their literal values for constant propagation."""
         if node.name in self._values:
