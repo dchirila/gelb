@@ -159,15 +159,6 @@ def resolve_error_location(ex):
     return None
 
 
-def show_source_range(start_line, end_line, click_color=Fore.BLUE):
-    """Print a range of source lines (inclusive) without annotation."""
-    for (lineno, line_text) in iterate_over_lines_in_src():
-        if start_line <= lineno <= end_line:
-            click.echo(
-                click_color + f"{lineno:>4}  {line_text}" + Style.RESET_ALL
-            )
-
-
 def show_double_definition_error(
         curr_line,
         curr_column,

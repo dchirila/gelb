@@ -305,7 +305,7 @@ def resolve_geometry(ast, validate_continuity: bool = True) -> ResolvedGeometry:
             # uncovered is a fault of the paint statements as a set,
             # not of one in particular, so pointing at the block is
             # the tightest honest answer we can give. The CLI output
-            # renders the full block via show_source_range; the
+            # renders the full block from its source range; the
             # VSCode extension uses the range to jump to line 1 of
             # the block (click-to-navigate).
             geom_range = getattr(ast.geometry, 'code_range', None)

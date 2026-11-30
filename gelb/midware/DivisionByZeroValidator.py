@@ -336,10 +336,6 @@ class DivisionByZeroValidator(ASTBaseVisitor, ProgramTraversalMixin):
         """Boolean literals don't contain division."""
         return node
     
-    def visitStringLiteral_N(self, node: StringLiteral_N, ast_root_node: Program_N):
-        """String literals don't contain division."""
-        return node
-    
     def visitIdentifier_N(self, node: Identifier_N, ast_root_node: Program_N):
         """Identifiers don't contain division."""
         return node

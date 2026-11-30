@@ -575,7 +575,7 @@ class CudaKernelEmitMixin:
         # Coarsening + tiling is disabled for now: the
         # coarsening loop computes ``g_<outer> = base + k`` which
         # would map multiple cells per thread, defeating the
-        # ``g_<axis> -> threadIdx.<axis>`` substitution.
+        # tile-relative coordinates supplied by the emission hooks.
         tiling_active = (context == 'dynamic' and self._cuda_tiled)
         if tiling_active and coarsened:
             raise NotImplementedError(

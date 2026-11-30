@@ -331,11 +331,6 @@ def _as_int(value, dtype):
     return int(value) if np_type is None else np_type(value)
 
 
-def _as_real(value, dtype):
-    """A binary64 value in the real width's storage, rounded once."""
-    return np.float32(value) if dtype == 'real32' else float(value)
-
-
 _IEEE_SPECIAL_VALUES = False
 
 
@@ -432,8 +427,6 @@ def convert(value, dtype):
     raise ValueError(f"unsupported conversion to {name}")
 
 
-_convert = convert
-
 
 def _typed(value, data_type):
     """``value`` as stored in a variable declared ``data_type``: a scalar
@@ -494,18 +487,6 @@ def typed_literal_value(expr):
 
 
 _literal_value = typed_literal_value
-
-
-def _plain(value):
-    """A NumPy scalar of a default width as the Python value it is (a
-    narrow width keeps its NumPy type on purpose)."""
-    if isinstance(value, np.float64):
-        return float(value)
-    if isinstance(value, np.int64):
-        return int(value)
-    if isinstance(value, np.bool_):
-        return bool(value)
-    return value
 
 
 # --- the operations -------------------------------------------------------
@@ -723,22 +704,12 @@ def atan2(a, b):
     return convert(math.atan2(float(a), float(b)), width)
 
 
-_int_div = int_div
-
 
 def _require_bool(value, what):
     if not _is_bool(value):
         raise ValueError(f"{what} needs a bool operand, got {value!r}")
     return bool(value)
 
-
-_BINARY = {'+': add, '-': sub, '*': mul, '/': divide, '^': power}
-
-
-def binary(operator, a, b):
-    """The arithmetic operator ``operator`` (one of ``+ - * / ^``) on
-    two values."""
-    return _BINARY[operator](a, b)
 
 
 def intrinsic(name, args):
@@ -762,8 +733,6 @@ def intrinsic(name, args):
                 'mod': truncated_mod, 'atan2': atan2}[name](a, b)
     raise ValueError(f"intrinsic {name}() cannot be evaluated at compile time")
 
-
-_intrinsic = intrinsic
 
 
 def eval_const_expr(expr, bindings=None, *, ast=None, lattice_info=None):

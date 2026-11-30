@@ -35,7 +35,6 @@ _NC_COLORS = [
     '#d95f02',  # dark orange
 ]
 
-_MASKED_COLOR = '#cccccc'
 _MASKED_HATCH = '///'
 
 

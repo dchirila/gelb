@@ -431,24 +431,6 @@ class GeLBExEmptyInputFile(GeLBException):
         super().__init__(error, hint)
 
 
-class GeLBExAntlr4JavaLibNotFound(GeLBException):
-    """
-    GeLB exception, for signaling that the ANTLR4 Java library (jar) file
-    isn't where we expect it to be.
-    """
-    def __init__(self, antlr4_lib_path):
-        error = (
-            f"Could not find the Antlr4 java library file"
-            f" (expected location was "
-            f"{click.style(antlr4_lib_path, underline=True) + Fore.RED})."
-        )
-        hint = (
-            f"Download the file from https://antlr.org and"
-            f" copy it to the expected location."
-        )
-        super().__init__(error, hint)
-
-
 class GeLBExPython3PackageMissing(GeLBException):
     """
     GeLB exception, for signaling that a Python3 package is missing.
