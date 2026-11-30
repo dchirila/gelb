@@ -19,7 +19,7 @@ is a child unless it is listed there; give helper methods a leading
 underscore.  On top of that come
 ``get_children``, ``get_referenced_symbols`` (the ``SymbolReference``
 objects of :source:`gelb/gelb_ast/SymbolReference.py` reached from a
-subtree), ``replace_symbol_references`` and ``is_terminal_node``.
+subtree) and ``replace_symbol_references``.
 ``List_N`` wraps a Python list of nodes.  ``Program_N`` is the root,
 with one attribute per top-level construct
 (``simulation_description``, ``global_constants``, ``lattices``,
@@ -84,8 +84,7 @@ over the AST or over ``ProgramStencils``.
 ``ArrayLiteralProcessingMixin``, ``ProgramTraversalMixin``
 (``traverse_program_blocks`` visits the blocks in a fixed order and
 calls the ``_before_block_visit`` and ``_after_block_visit`` hooks;
-``_visit_block_stmts`` visits a block's ``stmts``) and
-``SymbolTableUtilityMixin``.
+``_visit_block_stmts`` visits a block's ``stmts``).
 
 The pattern, in one existing visitor
 ====================================
