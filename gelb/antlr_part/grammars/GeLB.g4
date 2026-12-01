@@ -343,7 +343,7 @@ intrinsic_function_call :
      (arguments+=expr (COMMA arguments+=expr)*)? 
      PAREN_CLOSE ;
 
-intrinsic_function_name : SUM | DOT_PROD | SIN | COS | SQRT | RANDOM | EXP | ABS | LOG | TAN | TANH | MIN | MAX | MOD | ATAN2 | UPSTREAM_DFS | BOUNCE_BACK_DFS | MATMUL | TRANSPOSE | INVERSE | DETERMINANT | INT | INT8 | INT16 | INT32 | INT64 | REAL | REAL16 | REAL32 | REAL64 ;
+intrinsic_function_name : SUM | DOT_PROD | SIN | COS | SQRT | RANDOM | EXP | ABS | LOG | TAN | TANH | MIN | MAX | MOD | ATAN2 | UPSTREAM_DFS | BOUNCE_BACK_DFS | MATMUL | TRANSPOSE | INVERSE | DETERMINANT | INT | INT8 | INT16 | INT32 | INT64 | REAL | REAL16 | REAL32 | REAL64 | BOOL ;
 
 user_function_call :
     function_name=identifier PAREN_OPEN

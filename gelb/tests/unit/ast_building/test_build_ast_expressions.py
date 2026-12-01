@@ -54,7 +54,7 @@ class TestExpressionASTFunctionCalls:
         from gelb.gelb_ast.ASTNodes import IntrinsicFunctionCall_N
         from gelb.utils.exceptions import GeLBExTypeError
         for name in ('int', 'int8', 'int16', 'int32', 'int64',
-                     'real', 'real32', 'real64'):
+                     'real', 'real32', 'real64', 'bool'):
             ast = get_ast("expr", f"{name}(x)")
             assert isinstance(ast, IntrinsicFunctionCall_N), \
                 f"{name}(x) did not parse as IntrinsicFunctionCall_N"

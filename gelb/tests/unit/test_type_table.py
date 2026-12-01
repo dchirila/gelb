@@ -71,4 +71,5 @@ def test_geometry_predicate_hint_lists_supported_numeric_types():
     message = str(error.value)
     assert 'Supported here:' in message
     assert 'real32' in message and 'real64' in message
+    assert 'bool' in message
     assert 'real16' not in message

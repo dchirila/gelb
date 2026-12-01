@@ -1077,6 +1077,8 @@ class ASTBuilderVisitor(GeLBVisitor):
             function_name = "real32"
         elif func_name_ctx.REAL64():
             function_name = "real64"
+        elif func_name_ctx.BOOL():
+            function_name = "bool"
         else:
             raise GeLBException(f"Unknown intrinsic function at {code_range_from_ctx(func_name_ctx)}")
         
