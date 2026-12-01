@@ -181,3 +181,13 @@ class TestParseIntrinsicFunctions:
             f"(expr (intrinsic_function_call (intrinsic_function_name {func_name}) ( (expr (identifier M)) )))",
             "expr"
         )
+    def test_parse_bool_cast(self):
+        assert_cst_equals(
+            "bool(x)",
+            "(expr (intrinsic_function_call (intrinsic_function_name bool) ( "
+            "(expr (identifier x)) )))",
+            "expr",
+        )
+
+    def test_parse_bool_intrinsic_name(self):
+        assert_cst_equals("bool", "(intrinsic_function_name bool)", "intrinsic_function_name")

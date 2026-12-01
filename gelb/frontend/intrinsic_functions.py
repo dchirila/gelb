@@ -582,7 +582,7 @@ def _compute_streaming_dfs_return_type(function_name, arguments, node, code_rang
 
 
 # ----------------------------------------------------------------------
-# Type-cast intrinsics: int(x), real(x), int8(x), ..., real64(x)
+# Type-cast intrinsics: int(x), real(x), int8(x), ..., real64(x), bool(x)
 # ----------------------------------------------------------------------
 #
 # These let users explicitly convert between numeric types (and bool),
@@ -594,7 +594,7 @@ def _compute_streaming_dfs_return_type(function_name, arguments, node, code_rang
 # Public source of truth: the names of all type-cast intrinsics.
 # Imported by ConstantFoldingVisitor and the Fortran backend so the
 # set lives in exactly one place.
-CAST_INTRINSIC_NAMES = _INT_TYPES + _REAL_TYPES
+CAST_INTRINSIC_NAMES = _INT_TYPES + _REAL_TYPES + ('bool',)
 INT_CAST_NAMES = frozenset(_INT_TYPES)
 REAL_CAST_NAMES = frozenset(_REAL_TYPES)
 

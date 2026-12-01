@@ -49,7 +49,7 @@ _FIXED_GEOMETRY_HINT = (
 # are deterministic scalar functions; everything else is rejected here.
 PREDICATE_INTRINSICS = frozenset(
     ('abs', 'min', 'max', 'mod', 'sqrt', 'sin', 'cos', 'tan', 'tanh',
-     'exp', 'log', 'atan2')) | Types.numeric_types
+     'exp', 'log', 'atan2')) | Types.all_types
 
 
 def _walk(node):
