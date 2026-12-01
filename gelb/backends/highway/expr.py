@@ -575,9 +575,16 @@ class ExpressionEmitMixin:
         implicit promotion between an int64 and a double vector, and the
         round trip of 0 and 1 is exact.  Every other conversion of a
         per-cell value (to an integer, to a narrow width) has no vector
-        form."""
+        form. A cast to bool keeps a mask or compares a vector against
+        zero, treating NaN as true."""
         if inner.lane_kind == 'scalar':
             return self._value(node, f'static_cast<{cpp_target}>({inner.code})')
+        if cpp_target == 'bool':
+            if inner.lane_kind == 'mask':
+                return self._value(node, inner.code, 'mask')
+            if inner.lane_kind == 'vec':
+                # Negate equality so unordered lanes (NaN) are true.
+                return self._value(node, f'hn::Not(hn::Eq({inner.code}, hn::Zero(d)))', 'mask')
         if inner.lane_kind == 'mask' and cpp_target in ('double', 'int64_t'):
             return self._value(
                 node, f'hn::IfThenElse({inner.code}, hn::Set(d, 1.0), hn::Set(d, 0.0))',

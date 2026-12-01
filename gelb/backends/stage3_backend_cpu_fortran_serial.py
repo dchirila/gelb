@@ -1949,6 +1949,14 @@ class FortranCodeGenerator(FortranIdentifierScope):
             if source == 'bool':
                 return f'merge(1_1, 0_1, {expr})'
             return f'int({expr}, 1)'
+        elif target == 'bool':
+            if source == 'bool':
+                return f'logical({expr}, 1)'
+            if source in Types.real_types:
+                zero = '0.0_4' if source == 'real32' else '0.0d0'
+            else:
+                zero = f'0{Types.fortran_integer_suffix.get(source, "_8")}'
+            return f'logical(({expr} /= {zero}), 1)'
         return expr
 
     # ------------------------------------------------------------------

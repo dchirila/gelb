@@ -61,6 +61,7 @@ from gelb.frontend.intrinsic_functions import CAST_INTRINSIC_NAMES
 from gelb.gelb_ast.ASTNodes import (
     Array1DLiteral_N,
     ArrayDataType_N,
+    BoolLiteral_N,
     BroadcastNode_N,
     ConstantDefinitionStmt_N,
     DynamicBlock_N,
@@ -926,12 +927,12 @@ def _name_of(node):
 
 
 def _make_literal_for_value(value, code_range, inferred_type):
-    """Construct an AST literal node for a Python value (int or float).
+    """Construct an AST literal node for a Python value (bool, int, or float).
 
     Negative values emit ``UnaryMinusExpr_N`` wrapping the positive
     literal -- matches the canonical form GeLB's lexer produces."""
     if isinstance(value, bool):
-        lit = IntLiteral_N(code_range, 1 if value else 0)
+        lit = BoolLiteral_N(code_range, 'true' if value else 'false')
         if inferred_type is not None:
             lit.inferred_type = inferred_type
         return lit

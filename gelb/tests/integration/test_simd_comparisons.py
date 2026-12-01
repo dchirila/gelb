@@ -235,3 +235,56 @@ def test_bool_comparisons_are_spelled_with_xor(tmp_path):
     assert "hn::Xor(" in cpp
     assert "hn::Xor(hn::FirstN(d, (" in cpp                    # (t > 0) != b
     assert re.search(r"hn::Not\(hn::Xor\(\w+, hn::FirstN\(d, \(", cpp)   # b == (t > 0)
+
+
+_BOOL_VECTOR_SOURCE = f"""
+simulation_description("Boolean casts in a vector body");
+lattices {{ lattice f(2, 9, real, {{{NX}, {NY}}}, {{false, false}}); }}
+initializer I {{
+    f.out[x, y | 0] = 0.0;
+    f.out[x, y | 1] = -0.0;
+    f.out[x, y | 2] = 0.5;
+    f.out[x, y | 3] = -0.5;
+    f.out[x, y | 4] = 1.0e-310;
+    f.out[x, y | 5] = exp(1000.0);
+    f.out[x, y | 6] = -exp(1000.0);
+    f.out[x, y | 7] = real(x) - 31.5;
+    f.out[x, y | 8] = 2.0;
+}}
+dynamic D {{
+    array[bool, 2] flags = bool(f.in[x, y | 1:2]);
+    f.out[x, y | 0:7] = f.in[x, y | 0:7];
+    f.out[x, y | 8] = real(flags[0]) + 2.0 * real(flags[1]);
+}}
+gauge VectorCast -> (real bits, real coord, real mask, real roundtrip, real pair) {{
+    bool positive = f.in[x, y | 7] > 0.0;
+    bool nan_or_positive = bool(sqrt(f.in[x, y | 7]));
+    bits = real(bool(f.in[x, y | 0])) + 2.0 * real(bool(f.in[x, y | 1]))
+         + 4.0 * real(bool(f.in[x, y | 2])) + 8.0 * real(bool(f.in[x, y | 3]))
+         + 16.0 * real(bool(f.in[x, y | 4])) + 32.0 * real(bool(f.in[x, y | 5]))
+         + 64.0 * real(bool(f.in[x, y | 6])) + 128.0 * real(nan_or_positive);
+    coord = real(bool(x));
+    mask = real(bool(positive));
+    roundtrip = real(bool(int(positive)));
+    pair = f.in[x, y | 8];
+}}
+node_classes {{ node_class A(I, D, VectorCast); }}
+geometry {{ nodes[:, :] = A; }}
+"""
+
+
+@pytest.mark.parametrize('backend,layout', CONFIGS)
+def test_bool_cast_vector_and_scalar_remainder(tmp_path, backend, layout):
+    _skip_cbt_without_avx512(layout)
+    data = _run(tmp_path / 'value', backend, _BOOL_VECTOR_SOURCE, layout)
+    _assert_field(data, 'bits', 252)
+    _assert_field(data, 'coord', _X != 0)
+    _assert_field(data, 'mask', _X >= 32)
+    _assert_field(data, 'roundtrip', _X >= 32)
+    _assert_field(data, 'pair', 2)
+    if layout in ('soa', 'cbt'):
+        cpp = _source(tmp_path / 'emission', _BOOL_VECTOR_SOURCE, layout)
+        assert re.search(r'// Gauge: VectorCast .* -- SIMD', cpp)
+        assert not re.search(r'// Dynamic: D .* -- SIMD', cpp)
+        assert 'hn::Not(hn::Eq(' in cpp
+        assert 'hn::Ne(' not in cpp
