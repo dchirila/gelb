@@ -370,6 +370,7 @@ FALLBACKS = {
         'v = real(f.in[x | 0] > 3.0 && t > 0 && max(10 / t, 1) > 2);',
 }
 VECTOR_FORMS = {
+    'bool_cast': 'bool b = bool(f.in[x | 0]); v = real(bool(b)) + real(bool(x));',
     'int_local_from_x': 'int k = x; v = real(k);',
     'int_local_from_the_integer_of_a_mask': 'int c = int(f.in[x | 0] > 10.0); v = real(c);',
     'integer_of_a_mask_cast_back': 'v = real(int(x < 33));',
@@ -714,3 +715,37 @@ def test_dot_product_of_two_constant_arrays_is_folded_before_emission(declaratio
         assert 'gelb_dp_' not in code
     assert f'hn::Set(d, {literal})' in highway_code
     assert f' + {literal})' in cuda_code
+
+
+@pytest.mark.parametrize(('operand', 'dtype', 'origin', 'spelling', 'lane'), [
+    ('r', 'real', None, 'hn::Not(hn::Eq(g_r, hn::Zero(d)))', 'mask'),
+    ('b', 'bool', None, 'g_b', 'mask'),
+    ('x', 'int', 'coord_x', 'hn::Not(hn::Eq(gelb_xv, hn::Zero(d)))', 'mask'),
+    ('u', 'int', None, 'static_cast<bool>(g_u)', 'scalar'),
+])
+def test_bool_cast_typed_value(operand, dtype, origin, spelling, lane):
+    gen = vector_body('real r = f.in[x | 0]; bool b = r > 0.0; int u = t;')
+    arg = typed(operand, dtype)
+    assert gen._emit_typed_expr(arg).vec_int_origin == origin
+    cast = gen._emit_typed_expr(call('bool', arg, dtype='bool'))
+    assert (cast.lane_kind, cast.code) == (lane, spelling)
+
+
+def test_bool_cast_of_integer_mask_round_trip():
+    gen = vector_body('bool b = f.in[x | 0] > 0.0;')
+    inner = call('int', typed('b', 'bool'), dtype='int')
+    emitted = gen._emit_typed_expr(inner)
+    assert emitted.vec_int_origin == 'bool_int_cast'
+    cast = gen._emit_typed_expr(call('bool', inner, dtype='bool'))
+    assert (cast.lane_kind, cast.code) == (
+        'mask', f'hn::Not(hn::Eq({emitted.code}, hn::Zero(d)))')
+
+
+@pytest.mark.parametrize('layout', LAYOUTS)
+@pytest.mark.parametrize('gauge', [
+    'array[bool, 2] a = bool(f.in[x | 0:1]); v = real(a[0]);',
+    'v = real(f.in[x | 0] > 0.0 && t > 0 && bool(10 / t));',
+])
+def test_bool_cast_scalar_fallback(gauge, layout):
+    code = highway(program(gauge), layout).generate()
+    assert_path(code, layout, 'Gauge', 'G', False)

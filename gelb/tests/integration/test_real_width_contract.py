@@ -1980,3 +1980,66 @@ def test_mixed_dot_prod_equals_the_call_on_the_widened_array(tmp_path, backend, 
         if program == 'special':
             np.testing.assert_array_equal(mixed, np.full(mixed.shape, _MIXED_DOT_SPECIAL_VALUES[case]),
                                           err_msg=case)
+
+
+def _bool_array_program(q):
+    literals = ', '.join(['bool(0)', 'bool(1)', 'bool(-0.5)'] * (q // 3))
+    return f"""
+    simulation_description("Boolean casts preserve width and shape");
+    global_constants {{
+        const bool Minimum = bool(-9223372036854775808);
+        const array[bool, {q}] B = {{{literals}}};
+    }}
+    lattices {{
+        lattice f(1, {q}, real, 67, false);
+        lattice b(1, {q}, bool, 67, false);
+    }}
+    initializer I {{
+        f.out[x | :] = 0.0;
+        f.out[x | 1] = 0.5;
+        f.out[x | 2] = -0.5;
+        b.out[x | :] = B;
+    }}
+    dynamic D {{
+        array[bool, {q}] flags = bool(f.in[x | :]);
+        b.out[x | :] = bool(f.in[x | :]);
+        f.out[x | :] = f.in[x | :];
+        f.out[x | 1] = real(flags[1]) * 0.5;
+    }}
+    function Truth(real a) -> (bool flag) {{ flag = bool(a); }}
+    function Score(bool a) -> (real value) {{ value = real(a); }}
+    gauge G -> (real types, real zeros, real array_bits, real helpers) {{
+        const bool Local = bool(-0.5);
+        real v = f.in[x | 1];
+        types = real(bool(true)) + real(bool(int8(x - 1))) +
+                real(bool(int16(x - 1))) + real(bool(int32(x - 1))) +
+                real(bool(x - 1)) + real(bool(real32(v))) + real(bool(v));
+        zeros = real(bool(int8(x + 256))) + real(bool(real32(1.0e-46)));
+        array_bits = real(b.in[x | 0]) + 2.0 * real(b.in[x | 1])
+                     + 4.0 * real(b.in[x | 2]);
+        helpers = Score(Truth(v)) + Score(bool(v)) + real(Minimum) + real(Local);
+    }}
+    gauge Z -> (real types, real zeros, real array_bits, real helpers) {{
+        types = 0.0; zeros = 0.0; array_bits = 0.0; helpers = 0.0;
+    }}
+    node_classes {{ node_class Full(I, D, G); node_class Zero(I, D, Z); }}
+    geometry {{ nodes[:] = Zero; nodes[where bool(x)] = Full; }}
+    """
+
+
+@pytest.mark.parametrize('backend,layout', MATMUL_CONFIGS)
+@pytest.mark.parametrize('q', [3, 9])
+def test_bool_cast_scalar_widths_and_array_stores(tmp_path, backend, layout, q):
+    _skip_cbt_without_avx512(layout)
+    data = run_matmul_source(tmp_path / 'run', backend, _bool_array_program(q),
+                            layout, strict=True)
+    x = np.arange(67)
+    expected = {
+        'types': np.where(x == 0, 0, 3 + 4 * (x != 1)),
+        'zeros': x != 0,
+        'array_bits': 6 * (x != 0),
+        'helpers': 4 * (x != 0),
+    }
+    for name, values in expected.items():
+        np.testing.assert_array_equal(data[name][-1], values)
+    np.testing.assert_array_equal(data['array_bits'][0], 6 * (x != 0))

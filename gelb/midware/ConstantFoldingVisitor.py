@@ -1055,7 +1055,7 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
     def _try_fold_cast(self, node, target_name, arg):
         """Fold a type-cast intrinsic on a constant argument.
 
-        Returns a new IntLiteral_N or RealLiteral_N if foldable, else
+        Returns a new integer, real, or boolean literal if foldable, else
         None.  Truncates real -> int toward zero (Fortran semantics).
         Bool -> numeric: true -> 1, false -> 0.
         """
@@ -1082,6 +1082,8 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
             return None
         if target_name in INT_CAST_NAMES:
             lit = IntLiteral_N(node.code_range, int(converted))
+        elif target_name == 'bool':
+            lit = BoolLiteral_N(node.code_range, self._bool_to_string(bool(converted)))
         else:
             lit = RealLiteral_N(node.code_range, float(converted))
         if hasattr(node, 'inferred_type'):

@@ -390,12 +390,14 @@ def convert(value, dtype):
     toward zero, and a NaN, an infinity or a value outside the target's
     range is an InvalidConversion; an integer to a real is rounded once,
     directly to the target width; a real to a narrower real rounds to
-    nearest; ``bool`` is 0 or 1."""
+    nearest; booleans convert to 0 or 1. Converting to bool gives false
+    for zero (including signed zeros) and true for other numeric values,
+    including infinities and NaN."""
     name = str(dtype)
     if name == 'bool':
-        if not _is_bool(value):
-            raise ValueError(f"cannot convert {value!r} to bool")
-        return bool(value)
+        if _is_bool(value) or _is_int(value) or _is_real(value):
+            return bool(value)
+        raise ValueError(f"cannot convert {value!r} to bool")
     if name in _INT_DTYPES:
         if _is_bool(value) or _is_int(value):
             return _as_int(_wrap_int(int(value), name), name)

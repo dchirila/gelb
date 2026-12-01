@@ -553,3 +553,27 @@ def test_the_evaluators_ieee_mode_gives_the_special_values():
         assert math.isinf(ev.mul(1.0e300, 1.0e300))
     with pytest.raises(OverflowError):
         ev.convert(1.0e300, "real32")
+
+
+@pytest.mark.parametrize(('value', 'expected'), [
+    (True, True), (False, False), (np.bool_(False), False),
+    (0, False), (-1, True), (-(2**63), True),
+    (np.int8(0), False), (np.int8(-128), True),
+    (np.int16(0), False), (np.int16(-32768), True),
+    (np.int32(0), False), (np.int32(-2147483648), True),
+    (0.0, False), (-0.0, False), (0.5, True), (1.0e-310, True),
+    (math.inf, True), (-math.inf, True), (math.nan, True),
+    (np.float32(-0.0), False), (np.float32(0.5), True),
+    (np.float32('nan'), True),
+])
+def test_explicit_bool_conversion(value, expected):
+    assert ev.convert(value, 'bool') is expected
+    assert ev.intrinsic('bool', [value]) is expected
+
+
+@pytest.mark.parametrize('value', ['0', None, [1]])
+def test_bool_conversion_rejects_non_numeric_values(value):
+    with pytest.raises(ValueError):
+        ev.convert(value, 'bool')
+    with pytest.raises(ValueError):
+        ev.intrinsic('bool', [value])
