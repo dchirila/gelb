@@ -11,6 +11,9 @@ versions follow upstream end of life and can change in any release.
 
 ### Added
 
+- Add the explicit `bool(x)` cast for scalars and array elements, at compile
+  time and run time on all backends.
+
 - `gelbc --visualize-ast --ast-stage c_lowering` shows the C-family lowered
   AST before Highway and CUDA code generation.
 

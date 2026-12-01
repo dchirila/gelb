@@ -658,10 +658,11 @@ have to reverse-engineer the pattern.
 
 ### Type-cast intrinsics (`int(x)`, `real(x)`, ...)
 
-GeLB exposes nine type-cast intrinsics, one per scalar type:
+GeLB exposes nine type-cast intrinsics. `real16` is reserved and unavailable.
 
 - **Integer**: `int(x)`, `int8(x)`, `int16(x)`, `int32(x)`, `int64(x)`
-- **Floating-point**: `real(x)`, `real16(x)`, `real32(x)`, `real64(x)`
+- **Floating-point**: `real(x)`, `real32(x)`, `real64(x)`
+- **Boolean**: `bool(x)`
 
 Each accepts any numeric or boolean argument and returns the converted
 value (preserving the argument's shape — casts work element-wise on
@@ -678,6 +679,7 @@ int8 count   = int8(density);   // narrow to 1-byte int
 
 bool flag = true;
 int  value = int(flag);         // 1
+bool nonzero = bool(0.5);       // true
 ```
 
 **Truncation rule**: `real → int` casts truncate toward zero
@@ -690,7 +692,10 @@ int  value = int(flag);         // 1
 | `0.99` | `0`      |
 
 **Bool conversion**: `true → 1`, `false → 0` for both `int()` and
-`real()` casts.
+`real()` casts. In the other direction, `bool(x)` returns `false` for
+integer zero or either sign of real zero and `true` for all other
+numeric values (including infinities and NaN). A boolean keeps its
+value. This conversion requires an explicit cast.
 
 **Compile-time evaluation**: Casts on constant arguments are folded
 during the constant-folding pass, so `const int N = int(3.14);` is
