@@ -546,7 +546,8 @@ Array types couple element type and shape into a single type:
 
 Each type name doubles as an explicit cast intrinsic:
 ``int(3.7)`` yields ``3``, ``real(n)`` promotes an int to real,
-``int8(255)`` truncates to an 8-bit representation.
+``int8(255)`` truncates to an 8-bit representation, and ``bool(0)`` yields
+``false`` while ``bool(0.5)`` yields ``true``.
 
 A variable declared inside an ``initializer``, ``dynamic`` or ``gauge``
 block belongs to that block.  Two blocks may give a local the same name

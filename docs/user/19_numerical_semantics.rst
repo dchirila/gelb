@@ -190,6 +190,13 @@ one rounding, the same on every backend:
   even; a value past the narrower range becomes an infinity, at run
   time and in a folded constant alike (see *Constant folding*).
 
+- The explicit cast ``bool(x)`` converts integer zero and either sign of
+  floating-point zero to ``false``. Other numeric values, including
+  fractions, subnormals, infinities, and NaN, convert to ``true``.
+  Boolean inputs keep their value. The cast works element-wise on arrays
+  and follows the same rule at compile time and run time on every backend.
+  Implicit numeric-to-boolean conversion is an error.
+
 The intrinsics follow the same table.  ``min``, ``max`` and ``mod``
 convert both arguments to their common type and return it, so
 ``min(w, 1)`` with ``w`` a ``real32`` is ``real32``.  ``atan2`` converts
