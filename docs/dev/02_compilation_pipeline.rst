@@ -310,6 +310,12 @@ zero in each block and skips occupied local and parent names.
 ``BlockMutationHelper.declare_temp`` registers each declaration, and
 ``canonicalize_types`` refreshes the copied tree's metadata after preparation.
 
+Next, ``lift_sum_args`` binds one-dimensional ``sum`` arguments that are
+expressions other than bare identifiers or direct lattice DF slices to
+typed locals named ``gelb_sum_in_k``. These declarations use the same
+dependency order and per-block naming rules as the ``matmul`` lifts.
+This step leaves multidimensional reductions alone.
+
 Pass 48, ``expand_literal_slice_stores``, expands a literal-bearing lattice
 slice store into independent scalar stores, including partial slices and
 single-direction array-typed stores. Stores without a value literal stay
@@ -324,7 +330,7 @@ Scalarization preserves each element's width and store conversion, offsets
 lattice reads from their own slice origin, and keeps scalar reductions'
 whole-array operands and singleton coercions intact. Streaming velocity
 sets and untyped multidimensional literal wrappers are syntax, not value
-literals. Unsupported inline literals and slices in reductions, matrix
+literals. Residual inline literals and slices in unsupported matrix
 arguments, scalar statements, array-element stores or expressions containing
 unsupported array intrinsics receive a located ``GeLBExTypeError`` advising
 a local array binding. Multidimensional local arrays retain their existing
@@ -339,8 +345,10 @@ error before any output is written.
 Gate G2.5 runs ``check_c_lowering`` and ``check_stage2`` from
 :source:`gelb/frontend/ASTInvariantValidator.py`. The former requires each
 one-dimensional ``matmul`` vector to be a bare identifier resolving in the
-block or program table. It also rejects residual value-position local-array
-slices, literals in lattice stores, and literals outside supported
+block or program table. Each one-dimensional ``sum`` argument must be a
+resolvable identifier or a direct lattice DF slice. The gate also rejects
+residual value-position local-array slices, literals in lattice stores, and
+literals outside supported
 one-dimensional elementwise declarations or assignments, with the same
 syntax exemptions. The latter checks live symbols and types.
 Violations raise ``GeLBInternalInvariantError`` by default;

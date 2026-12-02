@@ -346,7 +346,8 @@ dynamic block much more compact:
 
 In 1D the velocity-set argument is a single 1D array: ``upstream_dfs(f, x, EX)``.
 In 3D it is ``upstream_dfs(f, x, y, z, {EX, EY, EZ})``.
-``bounce_back_dfs`` takes the same arguments.
+``bounce_back_dfs`` takes the same arguments. Both return an array with
+``Q`` elements of the named lattice's type.
 
 User-defined functions
 ======================
@@ -573,6 +574,21 @@ right-associative and binds tighter than unary minus, so ``-x^2`` is
 ``-(x^2)`` and ``2^3^2`` is ``2^9``.  Array arithmetic is
 element-wise by default; ``matmul`` and ``dot_prod`` are the
 explicit tensor operations.
+
+Comparisons and logical operators also work element by element. An array
+and a scalar use the scalar for each element. Two arrays must have the
+same shape. The result has boolean elements, and ``!`` keeps its
+operand's shape.
+
+Scalar ``&&`` and ``||`` evaluate left to right and can skip direct
+operations in the right operand when the left operand decides the result.
+Fortran does this in optimized builds. The compiler evaluates
+``random()`` draws, user-function calls and non-identifier ``dot_prod``
+arguments with the statement. On Highway and CUDA it also evaluates
+non-identifier ``matmul`` vector arguments and 1-D ``sum`` arguments
+that are neither names nor direct lattice slices with the statement.
+Guard a divisor directly, for example with ``10 / max(t, 1)``.
+Array ``&&`` and ``||`` evaluate both operands element by element.
 
 **What GeLB does not have:**
 

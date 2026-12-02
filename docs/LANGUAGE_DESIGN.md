@@ -616,8 +616,8 @@ exactly like regular function calls.
   The compiler reads the constant values to compute streaming
   offsets at code-generation time.
 
-The result is an `array[real, q]` constructed by gathering the right
-distribution functions from neighboring cells:
+The result is an `array[<lattice_type>, q]` with the named lattice's
+element type, gathered from neighboring cells:
 
 - `upstream_dfs` performs **pull streaming**: for DF index `i`, it
   reads `f.in[x - EX[i], y - EY[i] | i]` (with periodic wrapping).
@@ -869,6 +869,26 @@ a || b && c      // = a || (b && c)
 -x ^ 2           // = -(x^2), not (-x)^2
 !a && b          // = (!a) && b
 ```
+
+### Element-wise comparisons and logical operators
+
+The six comparison operators promote mixed element types as in scalar
+comparisons. They return boolean elements. Comparisons, `&&` and `||`
+require two arrays to have the same shape and broadcast a scalar over an
+array. `!` preserves the operand's shape. Ordering comparisons on
+boolean elements are invalid.
+
+### Short-circuit evaluation
+
+Scalar `&&` and `||` evaluate left to right and skip direct scalar
+operations in the right operand when the left operand decides the result.
+On Fortran this holds in optimized builds. The compiler evaluates
+`random()` draws, user-function calls, and non-identifier `dot_prod`
+arguments with the statement. On Highway and CUDA the same applies to
+non-identifier `matmul` vector arguments and 1-D `sum` arguments that
+are neither names nor direct lattice slices. Guard a divisor itself with
+`10 / max(t, 1)`. Array `&&` and `||` evaluate both operands and apply
+their operator element by element.
 
 ---
 

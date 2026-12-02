@@ -162,7 +162,10 @@ same table on every backend:
   its literals ``real32`` constants or write ``real32(1.0)``.
 - In arithmetic, ``bool`` is 0 or 1: ``bool`` with a numeric type takes
   that type, and ``bool`` with ``bool`` gives ``int``.
-- Comparisons give ``bool``.  Two ``bool`` values compare with ``==``
+- Comparisons give boolean elements. Arrays must have matching shapes
+  and a scalar broadcasts to every element of an array. Mixed element
+  types promote by the same table as scalar operands. Two ``bool``
+  values compare with ``==``
   and ``!=`` only: they have no order, so ``<``, ``>``, ``<=`` and
   ``>=`` on ``bool`` operands are type errors (order them as 0 and 1
   with ``int()`` if that is meant).  Integer division truncates toward
@@ -215,7 +218,10 @@ before it is multiplied, so ``dot_prod`` of ``int`` coefficients with an
 is exact integer arithmetic, with nothing fused, in every build and on
 every backend; a coefficient above 2^53 keeps its value, and a product
 or a sum past the result's width is an integer overflow, undefined as
-below.
+below. ``upstream_dfs`` and ``bounce_back_dfs`` return an array of
+length ``q`` with the lattice's element type. A streaming call on a
+``real32`` lattice passed to ``dot_prod`` is computed in binary32 with
+``real32`` weights and in binary64 with ``real`` weights.
 
 At run time these intrinsics are one helper each, the same on every
 backend and every code path (Highway's SIMD body and scalar tail, CUDA,
@@ -234,6 +240,22 @@ undefined at run time, as in C and Fortran; a real divided by zero, or
 so does a real overflow.  The compiler rejects the zero divisors it can
 see, for integers and reals, and the integer overflows it can see; a
 real overflow it can see folds to the infinity (see *Constant folding*).
+
+Scalar ``&&`` and ``||`` evaluate left to right. When the left operand
+decides the result, direct scalar operations in the right operand are
+skipped. On Fortran this holds in optimized builds. These expressions
+can be moved ahead of the statement and evaluated with it regardless of
+the result on the left:
+
+- ``random()`` draws and user-function calls.
+- ``dot_prod`` arguments that are expressions rather than names.
+- On Highway and CUDA, non-identifier ``matmul`` vector arguments and
+  1-D ``sum`` arguments that are neither names nor direct lattice slices.
+
+Guard the divisor itself with ``10 / max(t, 1)`` when it might be
+evaluated ahead of the operator. Array ``&&`` and ``||`` evaluate both
+operands and apply the operation element by element, broadcasting a
+scalar. Logical negation preserves the shape of its operand.
 
 .. note::
 
@@ -515,7 +537,9 @@ draws all its elements before the next call: ``random() - random()``
 over nine elements draws nine numbers and then nine more.  The compiler
 sequences the draws of a statement itself, so this holds on every
 backend, whatever C++ or Fortran leave unspecified, and in a default
-and a plain build alike.
+and a plain build alike. A scalar draw inside the right operand of
+``&&`` or ``||`` executes once per cell even when the left operand
+decides the result.
 
 The same seed (``gelb-run --seed``), the same program, the same GeLB
 options and the same execution configuration reproduce the same
