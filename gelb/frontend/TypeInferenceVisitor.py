@@ -42,7 +42,7 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
         """Check if an ArrayDataType_N represents a scalar (0-dimensional)."""
         if not isinstance(array_type, ArrayDataType_N):
             return False
-        return len(array_type.shape.elements) == 0
+        return isinstance(array_type.shape, List_N) and not array_type.shape.elements
     
     def visitProgram_N(self, node: Program_N, ast_root_node: Program_N):
         """Visit all blocks in the program to infer types."""
@@ -302,9 +302,11 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
     # Unary operation type inference
     
     def visitNotExpr_N(self, node: NotExpr_N, ast_root_node: Program_N):
-        """Logical NOT requires bool operand and returns array[bool, ()]."""
+        """Logical NOT preserves the operand's shape."""
         self.visit(node.value, ast_root_node)
-        node.inferred_type = self._create_scalar_array_type(node.code_range, "bool")
+        value_type = node.value.inferred_type
+        shape = value_type.shape if isinstance(value_type, ArrayDataType_N) else List_N(node.code_range)
+        node.inferred_type = ArrayDataType_N(node.code_range, "bool", shape)
         return node
     
     def visitTypePromotionNode_N(self, node: TypePromotionNode_N, ast_root_node: Program_N):
@@ -609,12 +611,13 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
         node.inferred_type = ArrayDataType_N(node.code_range, result_type, final_shape)
 
     def _infer_comparison_type(self, node):
-        """Comparison operations always return scalar bool."""
-        node.inferred_type = self._create_scalar_array_type(node.code_range, "bool")
+        """Infer the boolean result using the operands' broadcast shape."""
+        shape = self._broadcast_shapes(
+            node.left.inferred_type, node.right.inferred_type, node.code_range)
+        node.inferred_type = ArrayDataType_N(
+            node.code_range, "bool", self._denormalize_shape(shape, node.code_range))
 
-    def _infer_logical_type(self, node):
-        """Logical operations always return scalar bool."""
-        node.inferred_type = self._create_scalar_array_type(node.code_range, "bool")
+    _infer_logical_type = _infer_comparison_type
 
     def _broadcast_shapes(self, left_type, right_type, code_range):
         """Compute result shape from two operand types using broadcasting rules."""
@@ -1188,7 +1191,7 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
         )
 
         # The streaming intrinsics return one DF per lattice direction:
-        # array[real, q] of the named lattice, whatever the lengths of
+        # the named lattice determines the element type and extent, regardless of
         # the velocity arrays.  Those lengths are checked against q by
         # the stencil-argument pass, whose message names the array; if
         # the shape were taken from the arrays instead, a declaration
@@ -1198,10 +1201,12 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
             lattice_arg = node.arguments.elements[0]
             info = (self._lattice_info or {}).get(
                 getattr(lattice_arg, "name", None))
-            if info is not None and isinstance(info.get("q"), int):
+            if info is not None:
+                extent = info.get("q")
+                shape = (IntLiteral_N(node.code_range, extent) if isinstance(extent, int)
+                         else node.inferred_type.shape)
                 node.inferred_type = ArrayDataType_N(
-                    node.code_range, "real",
-                    IntLiteral_N(node.code_range, info["q"]))
+                    node.code_range, info.get("dtype", "real"), shape)
 
         return node
 

@@ -559,12 +559,11 @@ def _check_streaming_dfs_arguments(function_name, arguments, node):
         )
 
 
-def _compute_streaming_dfs_return_type(function_name, arguments, node, code_range):
-    """Return type for streaming intrinsics: array[real, q].
+def _compute_streaming_dfs_return_type(function_name, arguments, node, code_range, *,
+                                       lattice_dtype='real'):
+    """Return array[lattice_dtype, q] for a streaming intrinsic.
 
-    The last argument is the velocity set {EX, EY, ...}.  Each velocity
-    array has q elements, so the return type is array[real, q].  We infer
-    q from the first velocity array in the set.
+    Infer q from the first velocity array in the set when available.
     """
     vel_set = arguments[-1]  # The {EX, EY, ...} array literal
     # vel_set is an Array1DLiteral_N containing the velocity arrays
@@ -574,11 +573,11 @@ def _compute_streaming_dfs_return_type(function_name, arguments, node, code_rang
             # Get q from the velocity array's shape
             vel_type = first_vel.inferred_type
             if isinstance(vel_type, ArrayDataType_N):
-                return ArrayDataType_N(code_range, 'real', vel_type.shape)
+                return ArrayDataType_N(code_range, lattice_dtype, vel_type.shape)
     # Fallback: can't determine q, return generic array
     # The backend will handle this correctly
     empty_shape = _make_unknown_shape(code_range)
-    return ArrayDataType_N(code_range, 'real', empty_shape)
+    return ArrayDataType_N(code_range, lattice_dtype, empty_shape)
 
 
 # ----------------------------------------------------------------------
