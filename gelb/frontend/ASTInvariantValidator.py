@@ -221,7 +221,7 @@ class ASTInvariantValidator:
 
     @staticmethod
     def check_c_lowering(ast):
-        """Require prepared slices, supported literals and named matmul vectors."""
+        """Require prepared slices, supported literals and lowered array arguments."""
         matrices = c_global_matrices(ast)
         for group in (ast.initializers, ast.dynamics, ast.gauges):
             for block in group or ():
@@ -238,10 +238,18 @@ class ASTInvariantValidator:
                                     and isinstance(bounds.high, A.IntLiteral_N)
                                     and bounds.low.value != bounds.high.value)):
                             raise GeLBInternalInvariantError('C-family residual array slice')
-                    if not (isinstance(node, A.IntrinsicFunctionCall_N)
-                            and node.function_name == 'matmul' and len(node.arguments) == 2):
+                    if not isinstance(node, A.IntrinsicFunctionCall_N):
                         continue
-                    arg = node.arguments[1]
+                    if node.function_name == 'matmul' and len(node.arguments) == 2:
+                        arg = node.arguments[1]
+                        message = 'C-family matmul vector must name a declared array'
+                    elif node.function_name == 'sum' and len(node.arguments) == 1:
+                        arg = node.arguments[0]
+                        if isinstance(arg, A.RectSelOfLatticeInDFs_N):
+                            continue
+                        message = 'C-family sum argument must name a declared array or a lattice slice'
+                    else:
+                        continue
                     if arg.canonical_type is None or len(arg.canonical_type.dims) != 1:
                         continue
                     tables = (getattr(block, 'symbol_defs', None),
@@ -249,8 +257,7 @@ class ASTInvariantValidator:
                     if (not isinstance(arg, A.Identifier_N)
                             or not any(table is not None and table.contains(arg.name)
                                        for table in tables)):
-                        raise GeLBInternalInvariantError(
-                            'C-family matmul vector must name a declared array')
+                        raise GeLBInternalInvariantError(message)
 
     @staticmethod
     def check_stage2(ast):

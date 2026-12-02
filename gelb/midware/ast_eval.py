@@ -13,6 +13,7 @@ from __future__ import annotations
 from gelb.type_table import UnifiedTypeTable as Types
 
 import math
+import operator
 from contextlib import contextmanager
 
 import numpy as np
@@ -255,6 +256,7 @@ def eval_function_body(ast, func_block, bindings=None, *, lattice_info=None):
 
 _INT_DTYPES = INTEGER_TYPES
 _REAL_DTYPES = REAL_TYPES
+_CAST_DTYPES = (*_INT_DTYPES, *_REAL_DTYPES, 'bool')
 _NARROW_INT = {name: getattr(np, name) for name in Types.narrow_integer_types}
 _NARROW_REAL = {'real32': np.float32}
 NARROW_INT_WIDTHS = frozenset(_NARROW_INT)
@@ -719,7 +721,7 @@ def intrinsic(name, args):
     for a in args:
         if isinstance(a, list):
             raise ValueError(f"{name}() of an array cannot be evaluated here")
-    if name in _INT_DTYPES or name in _REAL_DTYPES or name == 'bool':
+    if name in _CAST_DTYPES:
         if len(args) != 1:
             raise ValueError(f"{name}() takes one argument")
         return convert(args[0], name)
@@ -735,6 +737,112 @@ def intrinsic(name, args):
                 'mod': truncated_mod, 'atan2': atan2}[name](a, b)
     raise ValueError(f"intrinsic {name}() cannot be evaluated at compile time")
 
+
+
+_COMPARISONS = {
+    Less_N: operator.lt, Greater_N: operator.gt,
+    LessEqual_N: operator.le, GreaterEqual_N: operator.ge,
+    Equal_N: operator.eq, NotEqual_N: operator.ne,
+}
+
+
+def elementwise_binary(op, left, right):
+    """Apply a scalar operator to two values, broadcasting a scalar."""
+    if isinstance(left, list) and isinstance(right, list):
+        if len(left) != len(right):
+            raise ValueError("Element-wise operands must have matching shapes")
+        if any(isinstance(a, list) != isinstance(b, list) for a, b in zip(left, right)):
+            raise ValueError("Element-wise operands must have matching shapes")
+        return [elementwise_binary(op, a, b) for a, b in zip(left, right)]
+    if isinstance(left, list):
+        return [elementwise_binary(op, a, right) for a in left]
+    if isinstance(right, list):
+        return [elementwise_binary(op, left, b) for b in right]
+    return bool(op(left, right))
+
+
+def elementwise_not(value):
+    if isinstance(value, list):
+        return [elementwise_not(item) for item in value]
+    return not _require_bool(value, "'!'")
+
+
+_ARRAY_LITERAL_RANKS = {
+    Array1DLiteral_N: 1, Array2DLiteral_N: 2,
+    Array3DLiteral_N: 3, Array4DLiteral_N: 4,
+}
+
+
+def _declared_rank(data_type):
+    shape = data_type.shape
+    if isinstance(shape, Array1DLiteral_N):
+        shape = shape.value
+    if isinstance(shape, List_N):
+        return len(shape.elements)
+    return int(shape is not None)
+
+
+def _global_constant(ast, name):
+    if ast is not None and ast.global_constants is not None:
+        for stmt in ast.global_constants.stmts:
+            if isinstance(stmt, ConstantDefinitionStmt_N) and stmt.name.name == name:
+                return stmt
+    return None
+
+
+def _broadcast_rank(ranks):
+    ranks = tuple(ranks)
+    array_rank = max((rank for rank in ranks if rank is not None), default=0)
+    return array_rank or (None if None in ranks else 0)
+
+
+def _const_expr_rank(expr, bindings, ast):
+    """Read rank without evaluating values. None means rank is unknown."""
+    inferred = getattr(expr, 'inferred_type', None)
+    if isinstance(inferred, ArrayDataType_N):
+        return _declared_rank(inferred)
+    if isinstance(expr, (IntLiteral_N, RealLiteral_N, BoolLiteral_N)):
+        return 0
+    literal_rank = _ARRAY_LITERAL_RANKS.get(type(expr))
+    if literal_rank is not None:
+        return literal_rank
+    if isinstance(expr, Identifier_N):
+        if expr.name in bindings:
+            value = bindings[expr.name]
+            rank = 0
+            while isinstance(value, list):
+                rank += 1
+                value = value[0] if value else None
+            return rank
+        if expr.name in _DIM_SIZE_NAMES:
+            return 0
+        stmt = _global_constant(ast, expr.name)
+        return _declared_rank(stmt.data_type) if stmt is not None else None
+    if isinstance(expr, UserFunctionCall_N) and ast is not None:
+        try:
+            func = find_function(ast, expr.function_name.name)
+        except ValueError:
+            return None
+        outputs = func.outputs.elements
+        return _declared_rank(outputs[0].data_type) if len(outputs) == 1 else None
+    if (isinstance(expr, (Add_N, Sub_N, Mul_N, Div_N, Pow_N, And_N, Or_N))
+            or type(expr) in _COMPARISONS):
+        return _broadcast_rank(_const_expr_rank(operand, bindings, ast)
+                               for operand in (expr.left, expr.right))
+    if isinstance(expr, (NotExpr_N, UnaryMinusExpr_N)):
+        return _const_expr_rank(expr.value, bindings, ast)
+    if isinstance(expr, RectSelOfArrayElems_N):
+        if any(r.high is not None and r.high is not r.low for r in expr.element_ranges):
+            return None
+        base_rank = _const_expr_rank(expr.array_name, bindings, ast)
+        return None if base_rank is None else max(0, base_rank - len(expr.element_ranges))
+    if isinstance(expr, IntrinsicFunctionCall_N):
+        name = expr.function_name
+        if name in ('sum', 'dot_prod', 'determinant', 'random'):
+            return 0
+        if name in _CAST_DTYPES or name in _LIBRARY or name in ('abs', 'min', 'max', 'mod', 'atan2'):
+            return _broadcast_rank(_const_expr_rank(arg, bindings, ast) for arg in expr.arguments)
+    return None
 
 
 def eval_const_expr(expr, bindings=None, *, ast=None, lattice_info=None):
@@ -779,27 +887,27 @@ def eval_const_expr(expr, bindings=None, *, ast=None, lattice_info=None):
     if isinstance(expr, Pow_N):
         return power(e(expr.left), e(expr.right))
 
-    if isinstance(expr, Less_N):
-        return bool(e(expr.left) < e(expr.right))
-    if isinstance(expr, Greater_N):
-        return bool(e(expr.left) > e(expr.right))
-    if isinstance(expr, LessEqual_N):
-        return bool(e(expr.left) <= e(expr.right))
-    if isinstance(expr, GreaterEqual_N):
-        return bool(e(expr.left) >= e(expr.right))
-    if isinstance(expr, Equal_N):
-        return bool(e(expr.left) == e(expr.right))
-    if isinstance(expr, NotEqual_N):
-        return bool(e(expr.left) != e(expr.right))
+    compare = _COMPARISONS.get(type(expr))
+    if compare is not None:
+        return elementwise_binary(compare, e(expr.left), e(expr.right))
 
-    if isinstance(expr, And_N):
-        left = _require_bool(e(expr.left), "'&&'")
-        return left and _require_bool(e(expr.right), "'&&'")
-    if isinstance(expr, Or_N):
-        left = _require_bool(e(expr.left), "'||'")
-        return left or _require_bool(e(expr.right), "'||'")
+    if isinstance(expr, (And_N, Or_N)):
+        conjunction = isinstance(expr, And_N)
+        name = "'&&'" if conjunction else "'||'"
+        left = e(expr.left)
+        if not isinstance(left, list):
+            left = _require_bool(left, name)
+            if left != conjunction and _const_expr_rank(expr, bindings, ast) == 0:
+                return left
+
+        def logical(a, b):
+            a = _require_bool(a, name)
+            b = _require_bool(b, name)
+            return a and b if conjunction else a or b
+
+        return elementwise_binary(logical, left, e(expr.right))
     if isinstance(expr, NotExpr_N):
-        return not _require_bool(e(expr.value), "'!'")
+        return elementwise_not(e(expr.value))
 
     if isinstance(expr, TypePromotionNode_N):
         # a promoted array converts element by element
@@ -820,8 +928,11 @@ def eval_const_expr(expr, bindings=None, *, ast=None, lattice_info=None):
                                   lattice_info=lattice_info)
 
     if isinstance(expr, IntrinsicFunctionCall_N):
-        return intrinsic(str(expr.function_name),
-                         [e(a) for a in expr.arguments.elements])
+        name = str(expr.function_name)
+        args = [e(a) for a in expr.arguments.elements]
+        if name in _CAST_DTYPES and len(args) == 1 and isinstance(args[0], list):
+            return _typed(args[0], name)
+        return intrinsic(name, args)
 
     if isinstance(expr, (Array1DLiteral_N, Array2DLiteral_N, Array3DLiteral_N, Array4DLiteral_N)):
         return [e(el) for el in expr.value]
@@ -851,15 +962,12 @@ def eval_const_expr(expr, bindings=None, *, ast=None, lattice_info=None):
         if name in _DIM_SIZE_NAMES and lattice_info is not None:
             dim_idx = _DIM_SIZE_NAMES.index(name)
             return get_grid_size(lattice_info, dim_idx, ast=ast)
-        if ast is not None and ast.global_constants is not None:
-            for stmt in ast.global_constants.stmts:
-                if isinstance(stmt, ConstantDefinitionStmt_N) and \
-                        stmt.name.name == name:
-                    # a global constant sees no local bindings, and
-                    # has the width it is declared with
-                    return _typed(eval_const_expr(
-                        stmt.value, {}, ast=ast, lattice_info=lattice_info),
-                        stmt.data_type)
+        stmt = _global_constant(ast, name)
+        if stmt is not None:
+            # A global constant sees no local bindings and has its declared width.
+            return _typed(eval_const_expr(
+                stmt.value, {}, ast=ast, lattice_info=lattice_info),
+                stmt.data_type)
         raise ValueError(
             f"Cannot evaluate identifier '{name}' in constant expression")
 

@@ -577,3 +577,155 @@ def test_bool_conversion_rejects_non_numeric_values(value):
         ev.convert(value, 'bool')
     with pytest.raises(ValueError):
         ev.intrinsic('bool', [value])
+
+
+@pytest.mark.parametrize('op,expected', [
+    ('<', [True, False, False]), ('<=', [True, True, False]),
+    ('>', [False, False, True]), ('>=', [False, True, True]),
+    ('==', [False, True, False]), ('!=', [True, False, True]),
+])
+@pytest.mark.parametrize('nested', [False, True])
+def test_eval_comparisons_elementwise(op, expected, nested):
+    expr = get_ast('expr', f'A {op} 1.0')
+    array = [0, np.float32(1), 2]
+    want = expected
+    if nested:
+        array, want = [array, array], [expected, expected]
+    assert eval_const_expr(expr, {'A': array}) == want
+
+
+@pytest.mark.parametrize('expression,expected', [
+    ('false && A', [False, False]), ('true || A', [True, True]),
+    ('A && true', [False, True]), ('A || false', [False, True]),
+    ('A && B', [False, False]), ('!A', [True, False]),
+])
+@pytest.mark.parametrize('nested', [False, True])
+def test_eval_array_logicals(expression, expected, nested):
+    a, b = [False, True], [True, False]
+    if nested:
+        a, b, expected = [a, a], [b, b], [expected, expected]
+    assert eval_const_expr(get_ast('expr', expression), {'A': a, 'B': b}) == expected
+
+
+def test_eval_array_nan_and_signed_zero():
+    expr = get_ast('expr', 'A != B')
+    assert eval_const_expr(expr, {'A': [-0.0, math.nan], 'B': [0.0, math.nan]}) == [False, True]
+
+
+@pytest.mark.parametrize('op', ['==', '&&', '||'])
+def test_eval_boolean_array_shape_mismatch(op):
+    with pytest.raises(ValueError, match='matching shapes'):
+        eval_const_expr(get_ast('expr', f'A {op} B'), {'A': [True], 'B': [False, True]})
+
+
+@pytest.mark.parametrize('expr,value', [
+    ('false && (10 / 0 > 1)', False), ('true || (10 / 0 > 1)', True),
+])
+def test_eval_untyped_scalar_short_circuit(expr, value):
+    assert eval_const_expr(get_ast('expr', expr)) is value
+
+
+@pytest.mark.parametrize('right,bindings', [
+    ('!BA', {'BA': [False, True]}),
+    ('A > 0.0', {'A': [0.0, 1.0]}),
+    ('BA || BA', {'BA': [False, True]}),
+    ('bool(A)', {'A': [0.0, 1.0]}),
+    ('BA', {}),
+    ('!BA', {}),
+    ('BA[0]', {'BA': [[False, True], [True, False]]}),
+])
+@pytest.mark.parametrize('left,value', [('false &&', False), ('true ||', True)])
+def test_eval_untyped_array_logical_result(right, bindings, left, value):
+    ast = get_ast('gelb_program', minimal_gelb_program_1d(
+        global_constants_content='const array[bool, 2] BA = {false, true};'))
+    expr = get_ast('expr', f'{left} ({right})')
+    assert eval_const_expr(expr, bindings, ast=ast) == [value, value]
+
+
+def test_eval_untyped_scalar_short_circuit_with_indexed_array():
+    expr = get_ast('expr', 'false && (10 / 0 > A[0])')
+    assert eval_const_expr(expr, {'A': [0, 1]}) is False
+
+
+@pytest.mark.parametrize('expression,offset', [
+    ('false && !BA', 2),
+    ('true || (A > 0.0)', 1),
+    ('false && (BA || BA)', 2),
+    ('true || bool(A)', 1),
+    ('false && BA', 2),
+])
+def test_untyped_array_logical_in_declared_extent(expression, offset):
+    from gelb.compiler_pipeline import PipelineProfile, compile_source
+
+    source = minimal_gelb_program_1d(
+        global_constants_content=f"""
+            const array[bool, 2] BA = {{false, true}};
+            const array[real, 2] A = {{0.0, 1.0}};
+            const array[bool, 2] R = {expression};
+            const int N = int(R[1]) + {offset};
+        """,
+        gauge_content='array[real, N] w = {real(x), 2.0}; val = int(w[1]);',
+    )
+    result = compile_source(source, PipelineProfile.CODEGEN)
+    assert result.ast.gauges[0].stmts[0].data_type.canonical_type.dims == (2,)
+
+
+@pytest.mark.parametrize('left,value,offset', [
+    ('false &&', False, 2),
+    ('true ||', True, 1),
+])
+def test_untyped_array_function_in_declared_extent(left, value, offset):
+    from gelb.compiler_pipeline import PipelineProfile, compile_source
+
+    source = minimal_gelb_program_1d(
+        global_constants_content='const array[bool, 2] BA = {false, true};',
+        gauge_content=f'''
+            const array[bool, 2] r = {left} NotBA();
+            const int m = int(r[1]) + {offset};
+            array[real, m] a = {{real(x), 2.0}};
+            val = int(a[1]);
+        ''',
+    ) + 'function NotBA() -> (array[bool, 2] r) { r = !BA; }'
+    ast = get_ast('gelb_program', source)
+    assert eval_const_expr(get_ast('expr', f'{left} NotBA()'), ast=ast) == [value, value]
+    result = compile_source(source, PipelineProfile.CODEGEN)
+    assert result.ast.gauges[0].stmts[-2].data_type.canonical_type.dims == (2,)
+
+
+def test_untyped_scalar_function_short_circuits():
+    source = minimal_gelb_program_1d() + '''
+        function DivZero(int d) -> (bool r) { r = 10 / d > 1; }
+    '''
+    ast = get_ast('gelb_program', source)
+    with pytest.raises(ZeroDivisionError):
+        eval_const_expr(get_ast('expr', 'DivZero(0)'), ast=ast)
+    assert eval_const_expr(get_ast('expr', 'false && DivZero(0)'), ast=ast) is False
+
+
+def test_untyped_unknown_rank_does_not_short_circuit():
+    from gelb.gelb_ast.ASTNodes import StringLiteral_N
+
+    expr = get_ast('expr', 'false && true')
+    expr.right = StringLiteral_N(expr.right.code_range, 'unsupported')
+    assert ev._const_expr_rank(expr.right, {}, None) is None
+    with pytest.raises(ValueError, match='Cannot evaluate expression type StringLiteral_N'):
+        eval_const_expr(expr)
+
+
+def test_untyped_global_matrix_row_retains_array_rank():
+    ast = get_ast('gelb_program', minimal_gelb_program_1d(
+        global_constants_content='const array[bool, {2, 2}] MB = {{false, true}, {true, false}};'))
+    assert eval_const_expr(get_ast('expr', 'false && MB[0]'), ast=ast) == [False, False]
+
+
+def test_untyped_slice_does_not_short_circuit():
+    with pytest.raises(ValueError, match='array slices cannot be evaluated here'):
+        eval_const_expr(get_ast('expr', 'false && BA[0:1]'), {'BA': [False, True]})
+
+
+def test_untyped_deciding_scalar_preserves_array_errors():
+    bindings = {'BA': [False, True], 'BB': [True]}
+    with pytest.raises(ZeroDivisionError):
+        eval_const_expr(get_ast('expr', 'false && (BA && (10 / 0 > 1))'), bindings)
+    with pytest.raises(ValueError, match='matching shapes'):
+        eval_const_expr(get_ast('expr', 'false && (BA && BB)'), bindings)

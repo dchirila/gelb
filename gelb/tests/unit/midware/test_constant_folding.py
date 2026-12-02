@@ -649,3 +649,42 @@ class TestDeclaredWidths:
         assert isinstance(c['Q7'], IntLiteral_N) and c['Q7'].value == 3
         # and a promotion to a real makes it a real division
         assert isinstance(c['Y'], RealLiteral_N) and c['Y'].value == 3.5
+
+
+@pytest.mark.parametrize('expression,shape,expected,index,value', [
+    ('A > 10.0', '2', [False, True], '0', False),
+    ('10.0 < A', '2', [False, True], '1', True),
+    ('AI > 1.5', '2', [False, True], '1', True),
+    ('A > {0.5, 25.0}', '2', [True, False], '0', True),
+    ('M > 2.0', '{2, 2}', [[False, False], [True, True]], '1, 0', True),
+    ('BA == false', '2', [True, False], '0', True),
+    ('BA && true', '2', [False, True], '1', True),
+    ('false && BA', '2', [False, False], '1', False),
+    ('true || BA', '2', [True, True], '0', True),
+    ('!BA', '2', [True, False], '0', True),
+    ('MB && true', '{2, 2}', [[False, True], [True, False]], '1, 0', True),
+    ('!MB', '{2, 2}', [[True, False], [False, True]], '1, 0', False),
+])
+def test_fold_boolean_array_and_index(expression, shape, expected, index, value):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile
+    from gelb.tests.test_utils import minimal_gelb_program_1d
+
+    source = minimal_gelb_program_1d(global_constants_content=f'''
+        const array[real, 2] A = {{1.0, 20.0}};
+        const array[int, 2] AI = {{1, 2}};
+        const array[real32, {{2, 2}}] M = {{{{1.0, 2.0}}, {{3.0, 4.0}}}};
+        const array[bool, 2] BA = {{false, true}};
+        const array[bool, {{2, 2}}] MB = {{{{false, true}}, {{true, false}}}};
+        const array[bool, {shape}] R = {expression};
+        const bool Selected = R[{index}];
+    ''')
+    *_, array, elem = compile_source(source, PipelineProfile.CODEGEN).ast.global_constants.stmts
+
+    def values(node):
+        if isinstance(node, (Array1DLiteral_N, Array2DLiteral_N)):
+            return [values(item) for item in node.value.elements]
+        assert isinstance(node, BoolLiteral_N)
+        return node.value == 'true'
+
+    assert values(array.value) == expected
+    assert values(elem.value) is value

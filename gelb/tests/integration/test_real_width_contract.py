@@ -2043,3 +2043,70 @@ def test_bool_cast_scalar_widths_and_array_stores(tmp_path, backend, layout, q):
     for name, values in expected.items():
         np.testing.assert_array_equal(data[name][-1], values)
     np.testing.assert_array_equal(data['array_bits'][0], 6 * (x != 0))
+
+
+@pytest.mark.parametrize('backend,layout', MATMUL_CONFIGS)
+def test_streaming_intrinsics_use_the_lattice_element_width(tmp_path, backend, layout):
+    _skip_cbt_without_avx512(layout)
+    source = """
+    simulation_description("Streaming element widths");
+    global_constants {
+        const array[int, 3] EX = {0, 1, -1};
+        const array[real32, 3] W32 = {1.0, 1.0, 1.0};
+        const array[real, 3] W = {1.0, 1.0, 1.0};
+        const array[int, 3] KI = {1, 1, 1};
+    }
+    lattices {
+        lattice g(1, 3, real32, 67, true);
+        lattice n(1, 3, int, 67, true);
+        lattice b(1, 3, bool, 67, true);
+    }
+    initializer I {
+        g.out[x | 0] = real32(x + 1);
+        g.out[x | 1] = real32(0.000000000931322574615478515625);
+        g.out[x | 2] = real32(0.0);
+        n.out[x | 0] = x;
+        n.out[x | 1:2] = 0;
+        b.out[x | 0] = false;
+        b.out[x | 1:2] = true;
+    }
+    dynamic D {
+        g.out[x | :] = g.in[x | :];
+        n.out[x | :] = n.in[x | :];
+        b.out[x | :] = b.in[x | :];
+    }
+    gauge G -> (real n32, real ref32, real w64, real ref64,
+                real bounce64, real refbounce, real wide, int ni, int bi, real bb) {
+        array[real32, 3] u = upstream_dfs(g, x, EX);
+        array[real32, 3] r = bounce_back_dfs(g, x, EX);
+        array[real, 3] uw = real(u);
+        array[real, 3] rw = real(r);
+        array[real, 3] ws = upstream_dfs(g, x, EX);
+        array[bool, 3] flags = upstream_dfs(b, x, EX);
+        array[bool, 3] reflected = bounce_back_dfs(b, x, EX);
+        n32 = real(dot_prod(W32, upstream_dfs(g, x, EX)));
+        ref32 = real(dot_prod(W32, u));
+        w64 = dot_prod(W, upstream_dfs(g, x, EX));
+        ref64 = dot_prod(W, uw);
+        bounce64 = dot_prod(W, bounce_back_dfs(g, x, EX));
+        refbounce = dot_prod(W, rw);
+        wide = ws[0] + ws[1] + ws[2];
+        ni = dot_prod(KI, upstream_dfs(n, x, EX)) / 2;
+        bi = dot_prod(KI, bounce_back_dfs(n, x, EX)) / 2;
+        bb = real(flags[0]) + 2.0 * real(flags[1]) + 4.0 * real(flags[2])
+             + 8.0 * real(reflected[0]) + 16.0 * real(reflected[1])
+             + 32.0 * real(reflected[2]);
+    }
+    node_classes { node_class B(I, D, G); }
+    geometry { nodes[:] = B; }
+    """
+    data = run_matmul_source(tmp_path / 'values', backend, source, layout, strict=True)
+    for result, oracle in [('n32', 'ref32'), ('w64', 'ref64'), ('bounce64', 'refbounce')]:
+        np.testing.assert_array_equal(data[result].view(np.uint64), data[oracle].view(np.uint64))
+    x = np.arange(67)
+    np.testing.assert_array_equal(data['n32'][-1], x + 1.0)
+    for result in ('w64', 'bounce64', 'wide'):
+        np.testing.assert_array_equal(data[result][-1], x + 1.0 + 2.0**-30)
+    for result in ('ni', 'bi'):
+        np.testing.assert_array_equal(data[result][-1], x // 2)
+    np.testing.assert_array_equal(data['bb'][-1], np.full(x.shape, 54.0))
