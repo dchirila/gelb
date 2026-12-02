@@ -6,6 +6,9 @@ These tests validate operations between scalars (0-dimensional arrays) and
 multi-dimensional arrays, ensuring proper shape broadcasting and type inference.
 """
 
+import pytest
+from gelb.compiler_pipeline import PipelineProfile, compile_source
+from gelb.utils.exceptions import GeLBExTypeError
 from gelb.gelb_ast.ASTNodes import *
 from gelb.tests.test_utils import get_typed_ast, minimal_gelb_program_1d
 
@@ -222,8 +225,8 @@ class TestScalarArrayComparisonOperations:
         
         # Result should be bool array with same shape as array operand
         assert less_expr.inferred_type.element_dtype == "bool"
-        # Note: For comparison ops, current implementation returns scalar bool
-        # This test documents the expected behavior for future broadcasting
+        assert isinstance(less_expr.inferred_type.shape, IntLiteral_N)
+        assert less_expr.inferred_type.shape.value == 4
         
     def test_2d_array_greater_equal_scalar_produces_bool_array(self):
         """2D Array >= Scalar should produce 2D bool array."""
@@ -240,8 +243,10 @@ class TestScalarArrayComparisonOperations:
         assert isinstance(ge_expr, GreaterEqual_N)
         assert isinstance(ge_expr.inferred_type, ArrayDataType_N)
         
-        # Result should be bool (current behavior is scalar bool)
         assert ge_expr.inferred_type.element_dtype == "bool"
+        shape = ge_expr.inferred_type.shape
+        assert isinstance(shape, Array1DLiteral_N)
+        assert [extent.value for extent in shape.value.elements] == [2, 2]
 
 
 class TestScalarArrayLogicalOperations:
@@ -262,8 +267,9 @@ class TestScalarArrayLogicalOperations:
         assert isinstance(and_expr, And_N)
         assert isinstance(and_expr.inferred_type, ArrayDataType_N)
         
-        # Result should be bool (current behavior may be scalar)
         assert and_expr.inferred_type.element_dtype == "bool"
+        assert isinstance(and_expr.inferred_type.shape, IntLiteral_N)
+        assert and_expr.inferred_type.shape.value == 3
         
         # Check operand types
         scalar_operand = and_expr.left  # bool scalar
@@ -391,3 +397,112 @@ class TestScalarArrayBroadcastingDocumentation:
         # - Array + Scalar -> Array shape  
         # - Compatible array shapes can be broadcast together
         # - Type promotion applies to scalar types, shapes are broadcast
+
+@pytest.mark.parametrize('op', ['<', '<=', '>', '>=', '==', '!='])
+@pytest.mark.parametrize('reversed_operands', [False, True])
+@pytest.mark.parametrize('shape,contents,dims', [
+    ('2', '{1, 2}', (2,)),
+    ('{2, 2}', '{{1, 2}, {3, 4}}', (2, 2)),
+])
+def test_comparison_type_keeps_broadcast_shape(op, reversed_operands, shape, contents, dims):
+    left, right = ('1.5', 'A') if reversed_operands else ('A', '1.5')
+    ast = get_typed_ast(minimal_gelb_program_1d(global_constants_content=f'''
+        const array[int, {shape}] A = {contents};
+        const array[bool, {shape}] R = {left} {op} {right};
+    '''))
+    result = ast.global_constants.stmts.elements[-1].value
+    assert result.canonical_type.dtype == 'bool'
+    assert result.canonical_type.dims == dims
+
+
+@pytest.mark.parametrize('shape,contents,dims', [
+    ('2', '{false, true}', (2,)),
+    ('{2, 2}', '{{false, true}, {true, false}}', (2, 2)),
+])
+def test_not_preserves_array_shape(shape, contents, dims):
+    ast = get_typed_ast(minimal_gelb_program_1d(global_constants_content=f'''
+        const array[bool, {shape}] A = {contents};
+        const array[bool, {shape}] R = !A;
+    '''))
+    assert ast.global_constants.stmts.elements[-1].value.canonical_type.dims == dims
+
+
+@pytest.mark.parametrize('profile', list(PipelineProfile))
+@pytest.mark.parametrize('declarations,matches', [
+    ('array[bool, 3] r = {true, false} == true;', ('shape [3]', 'shape [2]')),
+    ('bool r = !{true, false};', ('shape scalar', 'shape [2]')),
+    ('array[bool, 2] r = {true, false} && {false, true, true};',
+     ('array[bool, 2]', 'array[bool, 3]')),
+    ('array[bool, 2] r = {true, false} || {{false, true}, {true, false}};',
+     ('array[bool, 2]', 'array[bool, {2, 2}]')),
+    ('array[bool, 2] r = {true, false} < true;', ('Boolean values have no order',)),
+    ('array[bool, 2] r = {1.0, 2.0} == {1.0, 2.0, 3.0};',
+     ('array[real, 2]', 'array[real, 3]')),
+    ('array[bool, 2] r = {1.0, 2.0} < {{1.0, 2.0}, {3.0, 4.0}};',
+     ('array[real, 2]', 'array[real, {2, 2}]')),
+])
+def test_invalid_boolean_shape_is_located(profile, declarations, matches):
+    source = minimal_gelb_program_1d(gauge_content=declarations + ' val = 0;')
+    with pytest.raises(GeLBExTypeError) as error:
+        compile_source(source, profile)
+    for match in matches:
+        assert match in str(error.value)
+    assert error.value._source_location()[0] > 0
+
+
+@pytest.mark.parametrize('profile', list(PipelineProfile))
+def test_array_where_predicate_is_located(profile):
+    source = '''
+    simulation_description("Array is not a paint predicate");
+    lattices { lattice f(1, 1, real, 8, false); }
+    initializer I { f.out[x | 0] = 0.0; }
+    dynamic D { f.out[x | 0] = f.in[x | 0]; }
+    gauge G -> (real v) { v = f.in[x | 0]; }
+    node_classes { node_class B(I, D, G); }
+    geometry { nodes[:] = B; nodes[where {1.0, 2.0} > 0.5] = B; }
+    '''
+    with pytest.raises(GeLBExTypeError, match="where.*scalar bool") as error:
+        compile_source(source, profile)
+    assert error.value._source_location()[0] > 0
+
+
+@pytest.mark.parametrize('intrinsic', ['upstream_dfs', 'bounce_back_dfs'])
+@pytest.mark.parametrize('dtype', ['real32', 'int', 'int32', 'bool'])
+def test_streaming_inference_uses_lattice_element_type(intrinsic, dtype):
+    source = f'''
+    simulation_description("Typed streaming");
+    global_constants {{ const array[int, 3] EX = {{0, 1, -1}}; }}
+    lattices {{ lattice g(1, 3, {dtype}, 64, true); }}
+    initializer I {{ g.out[x | :] = {dtype}(0); }}
+    dynamic D {{
+        array[{dtype}, 3] streamed = {intrinsic}(g, x, EX);
+        g.out[x | :] = streamed;
+    }}
+    gauge G -> (real v) {{ v = real(g.in[x | 0]); }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:] = B; }}
+    '''
+    call = get_typed_ast(source).dynamics[0].stmts.elements[0].initial_value
+    assert call.canonical_type.dtype == dtype
+    assert call.canonical_type.dims == (3,)
+
+
+@pytest.mark.parametrize('dtype,values,scalar,kind', [
+    ('int', '{1, 2}', '1.5', 'real'),
+    ('real32', '{1.0, 2.0}', '1.5', 'real'),
+    ('int8', '{1, 2}', '100', 'int'),
+    ('bool', '{true, false}', 'false', 'bool'),
+])
+@pytest.mark.parametrize('op', ['==', '!='])
+def test_comparison_promotes_element_types(dtype, values, scalar, kind, op):
+    from gelb.frontend.TypePromotionVisitor import TypePromotionVisitor
+
+    source = minimal_gelb_program_1d(global_constants_content=f'''
+        const array[{dtype}, 2] A = {values};
+        const array[bool, 2] R = A {op} {scalar};
+    ''')
+    ast = get_typed_ast(source)
+    TypePromotionVisitor().visit(ast, ast)
+    op = ast.global_constants.stmts.elements[-1].value
+    assert (op.left.canonical_type.dtype, op.right.canonical_type.dtype) == (kind, kind)
+    assert op.canonical_type.dims == (2,)

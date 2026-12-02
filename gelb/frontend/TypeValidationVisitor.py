@@ -265,13 +265,14 @@ class TypeValidationVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         left_name = self._get_type_name(left_type)
         right_name = self._get_type_name(right_type)
         
-        # After promotion, types should match
-        if not self._types_match(left_type, right_type):
-            raise GeLBExTypeError(
-                node,
-                f"Type mismatch in {op_name}: '{left_name}' and '{right_name}'",
-                f"Comparison requires operands of the same type"
-            )
+        if isinstance(left_type, ArrayDataType_N) and isinstance(right_type, ArrayDataType_N):
+            compatible = self._same_base_type(left_type, right_type)
+        else:
+            compatible = self._types_match(left_type, right_type)
+        if not compatible:
+            self._raise_boolean_type_mismatch(
+                left_type, right_type, op_name, node,
+                "Comparison requires operands of the same element type")
 
         symbol = self._ORDERING_OPS.get(op_name)
         if symbol is not None and 'bool' in (left_name, right_name):
@@ -282,6 +283,7 @@ class TypeValidationVisitor(ASTBaseVisitor, ProgramTraversalMixin):
                 "0 and 1, convert first: int(a) < int(b)."
             )
         
+        self._validate_boolean_shapes(left_type, right_type, op_name, node)
         return True
     
     def _validate_logical_op(self, left_type, right_type, op_name, node):
@@ -307,8 +309,24 @@ class TypeValidationVisitor(ASTBaseVisitor, ProgramTraversalMixin):
                 f"Logical operations require boolean operands"
             )
         
+        self._validate_boolean_shapes(left_type, right_type, op_name, node)
         return True
     
+    def _validate_boolean_shapes(self, left_type, right_type, op_name, node):
+        if (isinstance(left_type, ArrayDataType_N)
+                and isinstance(right_type, ArrayDataType_N)
+                and not self._is_scalar_array(left_type)
+                and not self._is_scalar_array(right_type)
+                and not self._shapes_match(left_type.shape, right_type.shape)):
+            self._raise_boolean_type_mismatch(
+                left_type, right_type, op_name, node,
+                "Element-wise operations require matching shapes or a scalar operand")
+
+    def _raise_boolean_type_mismatch(self, left_type, right_type, op_name, node, hint):
+        left = self._get_user_friendly_type_description(left_type)
+        right = self._get_user_friendly_type_description(right_type)
+        raise GeLBExTypeError(node, f"Type mismatch in {op_name}: {left} and {right}", hint)
+
     def _store_mismatch(self, declared_type, value_type):
         """None when a value of ``value_type``, as converted by the store
         rule, can be stored in a variable of ``declared_type`` (a scalar

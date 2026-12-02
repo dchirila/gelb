@@ -277,7 +277,7 @@ class TypePromotionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         """
         Handle type promotion for comparison operations.
         Both operands are promoted to a common type.
-        Result is always bool.
+        The result has boolean elements and retains its inferred shape.
         """
         # Visit children first
         node.left = self.visit(node.left, ast_root_node)
@@ -308,9 +308,9 @@ class TypePromotionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         if self._needs_promotion(right_type, common_type):
             node.right = self._create_promotion(node.right, common_type)
         
-        # Comparison always returns array[bool, ()]
-        empty_shape = List_N(node.code_range)
-        node.inferred_type = ArrayDataType_N(node.code_range, 'bool', empty_shape)
+        existing = getattr(node, 'inferred_type', None)
+        shape = existing.shape if isinstance(existing, ArrayDataType_N) else List_N(node.code_range)
+        node.inferred_type = ArrayDataType_N(node.code_range, 'bool', shape)
         
         return node
     

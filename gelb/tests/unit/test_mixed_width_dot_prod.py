@@ -138,6 +138,8 @@ def test_mixed_call_keeps_binary64_coefficients_and_every_term(config):
 
 
 OPERANDS = {
+    'streamed_real32_lattice': ('upstream_dfs(g, x, EX)', 3, 'g__gelb_dpa'),
+    'bounce_back_real32_lattice': ('bounce_back_dfs(g, x, EX)', 3, 'g__gelb_dpa'),
     'whole_slice': ('g.in[x | :]', 3, 'g__gelb_dpa'),
     'partial_slice': ('g.in[x | 1:3]', 5, 'g__gelb_dpa'),
     'neighbour_slice': ('g.in[x - 1 | :]', 3, 'g__gelb_dpa'),
@@ -205,7 +207,7 @@ UNIFORM = {
     'real32_constant_real32_array': ('real32', ('WG32', 'WS32', 'WP32', None), 'a'),
     'int_constant_real32_array': ('real32', ('KG', 'KS', 'KP', None), 'a'),
     'real32_constant_real_array': ('real', ('WG32', 'WS32', 'WP32', None), 'b'),
-    'real_constant_streamed_real32_lattice': ('real', ('WG', 'WS', 'WP', 'WN'), 'upstream_dfs(g, x, EX)'),
+    'real32_constant_streamed_real32_lattice': ('real32', ('WG32', 'WS32', 'WP32', None), 'upstream_dfs(g, x, EX)'),
 }
 
 
@@ -239,7 +241,7 @@ def test_operands_of_one_width_keep_the_deducing_helpers(pair, config):
     or two ``real32`` operands, an integer constant with a ``real32`` array
     (a ``real32`` result), a ``real32`` constant with a ``real`` array, and
     ``upstream_dfs`` of a ``real32`` lattice, whose value is an
-    ``array[real, q]``."""
+    ``array[real32, q]``."""
     code = emitted(CONTROLS, config)
     _, constants, array = UNIFORM[pair]
     name = 'g__gelb_dpa' if '(' in array else f'g_{array}'
