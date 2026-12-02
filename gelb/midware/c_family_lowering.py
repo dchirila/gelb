@@ -165,7 +165,7 @@ def expand_literal_slice_stores(ast):
                 block.stmts.elements = statements
 
 
-def lift_matmul_args(ast):
+def _lift_array_argument(ast, name, arity, index, allowed, prefix):
     """Hoist vector expressions in dependency order, numbering each block anew."""
     for group in (ast.initializers, ast.dynamics, ast.gauges):
         for block in group or ():
@@ -182,18 +182,18 @@ def lift_matmul_args(ast):
                         stack.extend((child, False) for child in reversed(node.get_children()))
                         continue
                     if not (isinstance(node, A.IntrinsicFunctionCall_N)
-                            and node.function_name == 'matmul' and len(node.arguments) == 2):
+                            and node.function_name == name and len(node.arguments) == arity):
                         continue
-                    arg = node.arguments[1]
-                    if (isinstance(arg, A.Identifier_N) or arg.canonical_type is None
+                    arg = node.arguments[index]
+                    if (isinstance(arg, allowed) or arg.canonical_type is None
                             or len(arg.canonical_type.dims) != 1):
                         continue
-                    name = fresh_name(block, 'gelb_matmul_in_', counter)
+                    temp_name = fresh_name(block, prefix, counter)
                     decl_type = copy.deepcopy(arg.inferred_type)
                     # Inferred slice shapes may be lists; declarations use a
                     # scalar extent for a one-dimensional array.
                     decl_type.shape = A.IntLiteral_N(arg.code_range, arg.canonical_type.dims[0])
-                    reference = A.Identifier_N(arg.code_range, name)
+                    reference = A.Identifier_N(arg.code_range, temp_name)
                     reference.inferred_type = copy.deepcopy(decl_type)
                     reference.canonical_type = arg.canonical_type
                     reference.symbol_tag = 'variable declaration'
@@ -202,10 +202,21 @@ def lift_matmul_args(ast):
                         copy.deepcopy(reference), initial_value=arg)
                     declare_temp(block, decl)
                     statements.append(decl)
-                    node.arguments[1] = reference
+                    node.arguments[index] = reference
                 statements.append(stmt)
             if block.stmts is not None:
                 block.stmts.elements = statements
+
+
+def lift_matmul_args(ast):
+    """Bind the vector argument of matmul before emission."""
+    _lift_array_argument(ast, 'matmul', 2, 1, A.Identifier_N, 'gelb_matmul_in_')
+
+
+def lift_sum_args(ast):
+    """Bind 1-D sum arguments other than array names and direct DF slices."""
+    _lift_array_argument(ast, 'sum', 1, 0,
+                         (A.Identifier_N, A.RectSelOfLatticeInDFs_N), 'gelb_sum_in_')
 
 
 def prepare_c_family_ast(ast, *, capture_ast=None, strict_invariants=True):
@@ -213,6 +224,7 @@ def prepare_c_family_ast(ast, *, capture_ast=None, strict_invariants=True):
     c_ast = copy.deepcopy(ast)
     desugar_local_array_slices(c_ast)
     lift_matmul_args(c_ast)
+    lift_sum_args(c_ast)
     expand_literal_slice_stores(c_ast)
     canonicalize_types(c_ast)
     if capture_ast is not None:

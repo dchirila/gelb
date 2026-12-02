@@ -29,10 +29,12 @@ import pytest
 from click.testing import CliRunner
 
 from gelb.backends.highway import common
+from gelb.compiler_pipeline import PipelineProfile, compile_source
 from gelb.gelbc import cli
 from gelb.tests.integration._toolchain import (
     requires_compiler, requires_cpp_highway_compiler,
     requires_gpu_cuda_cpp_compiler)
+from gelb.utils.exceptions import GeLBExTypeError
 
 netCDF4 = pytest.importorskip("netCDF4")
 
@@ -288,3 +290,215 @@ def test_bool_cast_vector_and_scalar_remainder(tmp_path, backend, layout):
         assert not re.search(r'// Dynamic: D .* -- SIMD', cpp)
         assert 'hn::Not(hn::Eq(' in cpp
         assert 'hn::Ne(' not in cpp
+
+
+@pytest.mark.parametrize('backend,layout', CONFIGS)
+def test_inline_1d_sum_across_backends(tmp_path, backend, layout):
+    _skip_cbt_without_avx512(layout)
+    source = f"""
+    simulation_description("Inline array reductions");
+    global_constants {{
+        const array[real, {{3, 3}}] M = {{{{1.0, 0.0, 0.0}}, {{0.0, 2.0, 0.0}}, {{0.0, 0.0, 3.0}}}};
+    }}
+    lattices {{ lattice f(2, 3, real, {{{NX}, {NY}}}, {{false, false}}); }}
+    initializer I {{
+        f.out[x, y | 0] = real(x);
+        f.out[x, y | 1] = real(x) + 10.0;
+        f.out[x, y | 2] = 2.0;
+    }}
+    dynamic D {{ f.out[x, y | :] = f.in[x, y | :]; }}
+    gauge G -> (real a, real b, real c, real d, real e) {{
+        array[real, 3] w = f.in[x, y | :];
+        a = sum(real(f.in[x, y | 0:1] > 10.0));
+        b = sum(real(f.in[x, y | 0:1] > {{10.0, 20.0}}));
+        c = sum(w[1:]);
+        d = sum(2.0 * w[1:]);
+        e = sum(matmul(M, w));
+    }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:, :] = B; }}
+    """
+    data = _run(tmp_path / 'values', backend, source, layout)
+    for name, value in {
+        'a': (_X > 10).astype(int) + (_X > 0),
+        'b': 2 * (_X > 10),
+        'c': _X + 12,
+        'd': 2 * (_X + 12),
+        'e': 3 * _X + 26,
+    }.items():
+        _assert_field(data, name, value)
+
+
+@pytest.mark.parametrize('backend,layout', CONFIGS)
+@pytest.mark.parametrize('q', [3, 9])
+def test_array_scalar_comparisons_and_logicals(tmp_path, backend, layout, q):
+    _skip_cbt_without_avx512(layout)
+    ops = [('<', np.less), ('<=', np.less_equal), ('>', np.greater),
+           ('>=', np.greater_equal), ('==', np.equal), ('!=', np.not_equal)]
+    fields = []
+    code = []
+    for i, (op, compare) in enumerate(ops):
+        for reverse in (False, True):
+            name = f'o{i}_{int(reverse)}'
+            arr, scalar = 'w', '10.0'
+            left, right = (scalar, arr) if reverse else (arr, scalar)
+            code.append(f'array[int, {q}] v{i}_{int(reverse)} = int({left} {op} {right});')
+            temp = f'v{i}_{int(reverse)}'
+            code.append(f'{name} = real({temp}[0] + 2 * {temp}[1]);')
+            vals = [compare(10, a) if reverse else compare(a, 10)
+                    for a in (_X, _X - 1)]
+            fields.append((name, vals[0].astype(int) + 2 * vals[1]))
+    source = f"""
+    simulation_description("Element-wise comparisons");
+    lattices {{
+        lattice f(2, {q}, real, {{{NX}, {NY}}}, {{false, false}});
+        lattice h(2, 2, real, {{{NX}, {NY}}}, {{false, false}});
+    }}
+    initializer I {{
+        f.out[x, y | :] = 0.0;
+        f.out[x, y | 0] = real(x);
+        f.out[x, y | 1] = real(x) - 1.0;
+        f.out[x, y | 2] = 2.0;
+        h.out[x, y | :] = 0.0;
+    }}
+    dynamic D {{
+        array[real, 2] r = real(f.in[x, y | 0:1] > 10.0);
+        h.out[x, y | 0:1] = real(f.in[x, y | 0:1] > 10.0);
+        f.out[x, y | :] = f.in[x, y | :];
+        f.out[x, y | 2] = r[0] + 2.0;
+    }}
+    gauge G -> ({', '.join('real ' + n for n, _ in fields)}, real disp, real logic) {{
+        array[real, {q}] w = f.in[x, y | :];
+        {' '.join(code)}
+        array[bool, 2] flags = (bool(f.in[x, y | 1:2]) == true && true) || false;
+        array[bool, 2] negated = !flags;
+        disp = h.in[x, y | 0] + 2.0 * h.in[x, y | 1];
+        logic = real(negated[0]) + 2.0 * real(negated[1]);
+    }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:, :] = B; }}
+    """
+    data = _run(tmp_path / 'values', backend, source, layout)
+    for name, value in fields + [('disp', (_X > 10).astype(int) + 2 * (_X > 11)),
+                                 ('logic', _X == 1)]:
+        _assert_field(data, name, value)
+    if layout in ('soa', 'cbt'):
+        cpp = _source(tmp_path / 'emission', source, layout)
+        assert re.search(r'// Dynamic: D .* -- SIMD', cpp)
+        assert 'hn::Gt(' in cpp
+        assert not re.search(r'// Gauge: G .* -- SIMD', cpp)
+
+
+@pytest.mark.parametrize('backend,layout', CONFIGS)
+def test_boolean_constant_arrays_and_scalar_where(tmp_path, backend, layout):
+    _skip_cbt_without_avx512(layout)
+    source = f"""
+    simulation_description("Constant array comparisons");
+    global_constants {{
+        const array[real, {{2, 2}}] M = {{{{1.0, 2.0}}, {{3.0, 4.0}}}};
+        const array[bool, {{2, 2}}] R = M > 2.0;
+        const array[bool, {{2, 2}}] S = !(R && true);
+        const array[int, 2] K = {{1, 2}};
+        const array[bool, 2] T = K > 1.5;
+    }}
+    function Paint(int cell) -> (bool flag) {{
+        array[int, 2] a = {{cell, 0}};
+        array[bool, 2] bits = a > 32;
+        flag = bits[0];
+    }}
+    lattices {{ lattice f(2, 1, real, {{{NX}, {NY}}}, {{false, false}}); }}
+    initializer I {{ f.out[x, y | 0] = 0.0; }}
+    dynamic D {{ f.out[x, y | 0] = f.in[x, y | 0]; }}
+    gauge G -> (real v) {{ v = real(R[0, 0]) + 2.0 * real(R[1, 0])
+                               + 4.0 * real(S[0, 0]) + 8.0 * real(T[1]); }}
+    gauge Q -> (real v) {{ v = 1.0; }}
+    node_classes {{ node_class B(I, D, Q); node_class C(I, D, G); }}
+    geometry {{ nodes[:, :] = B; nodes[where Paint(x)] = C; }}
+    """
+    data = _run(tmp_path / 'values', backend, source, layout)
+    _assert_field(data, 'v', np.where(_X > 32, 14.0, 1.0))
+
+
+@requires_compiler
+def test_fortran_runtime_2d_comparison(tmp_path):
+    source = f"""
+    simulation_description("Matrix comparison");
+    lattices {{ lattice f(2, 1, real, {{{NX}, {NY}}}, {{false, false}}); }}
+    initializer I {{ f.out[x, y | 0] = real(x); }}
+    dynamic D {{ f.out[x, y | 0] = f.in[x, y | 0]; }}
+    gauge G -> (real v) {{
+        real a = f.in[x, y | 0];
+        array[real, {{2, 2}}] m = {{{{a, 0.0}}, {{10.0, a - 1.0}}}};
+        array[bool, {{2, 2}}] bits = m > 10.0;
+        v = real(bits[0, 0]) + 2.0 * real(bits[1, 1]);
+    }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:, :] = B; }}
+    """
+    data = _run(tmp_path / 'values', 'cpu_fortran_serial', source)
+    _assert_field(data, 'v', (_X > 10).astype(int) + 2 * (_X > 11))
+
+
+@pytest.mark.parametrize('backend,layout', CONFIGS)
+def test_array_not_equal_has_unordered_nan_and_equal_zeros(tmp_path, backend, layout):
+    _skip_cbt_without_avx512(layout)
+    source = f"""
+    simulation_description("Array comparisons of NaN and signed zeros");
+    lattices {{ lattice f(2, 3, real, {{{NX}, {NY}}}, {{false, false}}); }}
+    initializer I {{
+        f.out[x, y | 0] = sqrt(real(x) - 31.5);
+        f.out[x, y | 1] = -0.0;
+        f.out[x, y | 2] = 0.0;
+    }}
+    dynamic D {{ f.out[x, y | :] = f.in[x, y | :]; }}
+    gauge G -> (real v) {{
+        array[real, 3] bits = real(f.in[x, y | :] != 0.0);
+        v = bits[0] + 2.0 * bits[1] + 4.0 * bits[2];
+    }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:, :] = B; }}
+    """
+    data = _run(tmp_path / 'values', backend, source, layout)
+    _assert_field(data, 'v', 1.0)
+    if layout in ('soa', 'cbt'):
+        cpp = _source(tmp_path / 'emission', source, layout)
+        assert re.search(r'// Gauge: G .* -- SIMD', cpp)
+        assert 'hn::Not(hn::Eq(' in cpp
+        assert 'hn::Ne(' not in cpp
+
+
+@pytest.mark.parametrize('profile', list(PipelineProfile))
+@pytest.mark.parametrize('declarations,paint,message', [
+    (
+        'array[bool, 3] bits = f.in[x | 0:1] > {10.0, 20.0};',
+        '',
+        r'shape \[3\].*shape \[2\]',
+    ),
+    (
+        'array[real, 2] w = f.in[x | 0:1]; bool b = w > 10.0;',
+        '',
+        r'shape scalar.*shape \[2\]',
+    ),
+    (
+        'array[bool, 2] a = {true, false}; array[bool, 3] c = {true, false, true};'
+        ' array[bool, 2] b = a && c;',
+        '',
+        r'array\[bool, 2\].*array\[bool, 3\]',
+    ),
+    ('', 'nodes[where A > {0.0, 5.0}] = B;', 'where.*scalar bool'),
+])
+def test_misshaped_boolean_operations_are_rejected(profile, declarations, paint, message):
+    source = f"""
+    simulation_description("Reject a mis-shaped boolean operation");
+    global_constants {{ const array[real, 2] A = {{1.0, 2.0}}; }}
+    lattices {{ lattice f(1, 3, real, 8, false); }}
+    initializer I {{ f.out[x | :] = 0.0; }}
+    dynamic D {{ f.out[x | :] = f.in[x | :]; }}
+    gauge G -> (real v) {{ {declarations} v = real(x); }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:] = B; {paint} }}
+    """
+    with pytest.raises(GeLBExTypeError, match=message) as error:
+        compile_source(source, profile)
+    line, column = error.value._source_location()
+    assert line > 0 and column > 0

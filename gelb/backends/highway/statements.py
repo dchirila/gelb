@@ -971,8 +971,8 @@ class StatementEmitMixin:
         # dispatch below sees the actual initializer node
         # (e.g. ``IntrinsicFunctionCall_N(upstream_dfs)`` rather
         # than ``TypePromotionNode_N(IntrinsicFunctionCall_N(...))``).
-        # Such wrappers appear when an ``array[real32, q]`` decl
-        # is initialized with a default-real64-typed call.
+        # This includes widening initializers, such as a real array
+        # initialized by upstream_dfs of a real32 lattice or by matmul.
         while isinstance(init, TypePromotionNode_N):
             init = init.expr
         if init is None:

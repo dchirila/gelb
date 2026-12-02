@@ -353,7 +353,6 @@ def test_scalar_reductions_singletons_globals_and_store_conversion():
 
 
 @pytest.mark.parametrize('body', [
-    'real s = sum({w[0], 2.0});', 'real s = sum(w[1:]);', 'real s = sum(2.0 * w[1:]);',
     'array[real, 3] u = upstream_dfs(f, x, EX) + {1.0, 2.0, 3.0};',
     'array[real, 3] u; u = upstream_dfs(f, x, EX) + {1.0, 2.0, 3.0};',
     'w[0:1] = w[1:];', 'w[0:1] = {w[2], 2.0};',
@@ -368,6 +367,56 @@ def test_unsupported_inline_literals_are_located(body):
     assert line > 0 and col >= 0
     assert 'local array[...] variable' in error.value.hint
     assert pickle.dumps(ast) == before
+
+
+@pytest.mark.parametrize('argument', ['{w[0], 2.0}', 'w[1:]', '2.0 * w[1:]'])
+def test_inline_1d_sum_binds_a_typed_array(argument):
+    from gelb.backends.stage3_backend_cpu_highway import generate_cpu_highway
+    from gelb.backends.stage3_backend_gpu_cuda_cpp import generate_cuda_cpp
+
+    source = literal_source(f'array[real, 3] w = f.in[x | :]; '
+                            f'real s = sum({argument}); f.out[x | :] = w;')
+    result = pipeline.compile_source(
+        source, pipeline.PipelineProfile.CODEGEN,
+        pipeline.PipelineOptions(require_stencils=True, require_geometry=True))
+    original = result.ast
+    before = pickle.dumps(original)
+    result.ast = prepare_c_family_ast(original)
+    assert pickle.dumps(original) == before
+    block = result.ast.dynamics[0]
+    temp = next(stmt for stmt in block.stmts if isinstance(stmt, A.VariableDeclarationStmt_N)
+                and stmt.name.name == 'gelb_sum_in_0')
+    call = next(node for node in value_nodes(block.stmts)
+                if isinstance(node, A.IntrinsicFunctionCall_N) and node.function_name == 'sum')
+    assert call.arguments[0].name == temp.name.name
+    assert temp.data_type.canonical_type.dims == (2,)
+    assert block.symbol_defs.get_symbol_definition(temp.name.name).value is temp
+    context = pipeline.build_backend_context(result)
+    for generate in (generate_cpu_highway, generate_cuda_cpp):
+        assert 'gelb::gelb_sum(' in generate(result.ast, backend_context=context)
+
+
+@pytest.mark.parametrize('argument,kind', [
+    ('w', A.Identifier_N),
+    ('f.in[x | :]', A.RectSelOfLatticeInDFs_N),
+])
+def test_sum_keeps_an_array_name_or_direct_lattice_slice(argument, kind):
+    _, prepared = prepared_unchanged(literal_source(
+        f'array[real, 3] w = f.in[x | :]; '
+        f'real s = sum({argument}); f.out[x | :] = w;'))
+    block = prepared.dynamics[0]
+    assert not any(isinstance(stmt, A.VariableDeclarationStmt_N)
+                   and stmt.name.name.startswith('gelb_sum_in_') for stmt in block.stmts)
+    call, = (node for node in value_nodes(block.stmts)
+             if isinstance(node, A.IntrinsicFunctionCall_N) and node.function_name == 'sum')
+    assert isinstance(call.arguments[0], kind)
+
+
+def test_c_lowering_requires_a_prepared_1d_sum_argument():
+    ast = stage2(literal_source('array[real, 3] w = f.in[x | :]; '
+                                'real s = sum(2.0 * w); f.out[x | :] = w;'))
+    with pytest.raises(GeLBInternalInvariantError, match='C-family sum argument'):
+        check_c_lowering(ast)
 
 
 def test_multidimensional_syntax_rows_are_not_value_literals():

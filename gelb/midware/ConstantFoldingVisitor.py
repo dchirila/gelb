@@ -21,7 +21,8 @@ from gelb.gelb_ast.CanonicalType import canonical_from_ast
 from gelb.frontend.type_rules import SCALAR_INTRINSICS
 from gelb.midware.ast_eval import (
     NARROW_INT_WIDTHS, NARROW_REAL_WIDTHS, ConstantEvaluationError, add,
-    convert, convert_plain, divide, fit_int, ieee_special_values, intrinsic, mul,
+    convert, convert_plain, divide, elementwise_binary, elementwise_not, fit_int,
+    ieee_special_values, intrinsic, mul,
     narrow_scalar, negate, plain, power, sub, typed_literal_value)
 
 _REAL_WIDTHS = frozenset(Types.real_types)
@@ -541,6 +542,10 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         node.left = self.visit(node.left, ast_root_node)
         node.right = self.visit(node.right, ast_root_node)
         
+        folded = self._fold_array_boolean_op(node, comparator)
+        if folded is not None:
+            return folded
+
         # Check if both operands are constant literals
         if self._is_constant_literal(node.left) and self._is_constant_literal(node.right):
             try:
@@ -580,6 +585,10 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         node.left = self.visit(node.left, ast_root_node)
         node.right = self.visit(node.right, ast_root_node)
         
+        folded = self._fold_array_boolean_op(node, operator)
+        if folded is not None:
+            return folded
+
         # Check if both operands are boolean literals
         if (isinstance(node.left, BoolLiteral_N) and 
             isinstance(node.right, BoolLiteral_N)):
@@ -593,6 +602,33 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         
         return node
     
+    def _boolean_operand_value(self, node):
+        array = self._constant_array_literal(node)
+        if isinstance(array, Array2DLiteral_N):
+            return self._typed_matrix(array)
+        if isinstance(array, Array1DLiteral_N):
+            return self._typed_vector(array, self._element_dtype(array))
+        if self._is_foldable_scalar(node):
+            return self._scalar_value(node)
+        raise ValueError("Not a constant operand")
+
+    def _boolean_array_literal(self, values, node):
+        if values and isinstance(values[0], list):
+            return self._matrix_to_ast(values, node.code_range, node)
+        return self._vector_to_ast(values, node.code_range, node)
+
+    def _fold_array_boolean_op(self, node, operator):
+        inferred = getattr(node, 'canonical_type', None)
+        if inferred is None or not inferred.is_array:
+            return None
+        try:
+            values = elementwise_binary(
+                operator, self._boolean_operand_value(node.left),
+                self._boolean_operand_value(node.right))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return self._boolean_array_literal(values, node) if isinstance(values, list) else None
+
     # Unary operations
     
     def visitNotExpr_N(self, node: NotExpr_N, ast_root_node: Program_N):
@@ -604,8 +640,17 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
             bool_val = self._string_to_bool(node.value.value)
             result = not bool_val
             result_str = self._bool_to_string(result)
-            return self._create_typed_bool_literal(node.code_range, result_str, node.value)
+            return self._create_typed_bool_literal(node.code_range, result_str, node)
         
+        inferred = getattr(node, 'canonical_type', None)
+        if inferred is not None and inferred.is_array:
+            try:
+                values = self._boolean_operand_value(node.value)
+                if isinstance(values, list):
+                    return self._boolean_array_literal(elementwise_not(values), node)
+            except (TypeError, ValueError, OverflowError):
+                pass
+
         return node
     
     def visitUnaryMinusExpr_N(self, node: UnaryMinusExpr_N, ast_root_node: Program_N):
