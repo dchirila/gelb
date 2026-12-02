@@ -11,6 +11,11 @@ versions follow upstream end of life and can change in any release.
 
 ### Added
 
+- Broadcast scalars over arrays for all six comparison operators, including
+  mixed element types and two-dimensional constant arrays.
+- Accept one-dimensional expressions directly in `sum()` on
+  `cpu_highway` and `gpu_cuda_cpp`.
+
 - Add the explicit `bool(x)` cast for scalars and array elements, at compile
   time and run time on all backends.
 
@@ -22,6 +27,10 @@ versions follow upstream end of life and can change in any release.
   range that runs backwards (`nodes[40:30, :]`, which paints nothing).
 
 ### Changed
+
+- `upstream_dfs` and `bounce_back_dfs` return arrays of the lattice's
+  element type. A `dot_prod` of a streamed `real32` lattice with
+  `real32` weights now computes in binary32.
 
 - Integral `real` literals in lattice spatial offsets, such as `x + 1.0`,
   now require an explicit integer cast (`x + int(1.0)`). These undocumented
@@ -70,16 +79,19 @@ versions follow upstream end of life and can change in any release.
 ### Fixed
 
 - Minimum signed 64-bit spatial offsets select the correct periodic cell on
-  CUDA. Constant offset arithmetic preserves declared narrow widths and rejects
-  offsets whose coordinate sum would overflow signed 64-bit integers.
+  CUDA.
 - Wall-axis validation bounds its work by the grid size, including for very
   large spatial offsets.
-
 - `gpu_cuda_cpp --cuda-tiled` counts shared-memory tile bytes in the lattice's
   element width, fixing allocations for `int`/`int64`, `int8`, `int16` and `bool`.
 - Lattice spatial offsets accept compile-time integer constant expressions
   on every backend, including named constants, constant array elements and
-  pure calls with constant arguments.
+  pure calls with constant arguments. These expressions use the declared
+  integer widths and are checked for overflow when added to a coordinate.
+- Comparisons and boolean operators preserve array shapes. The compiler
+  rejects mismatched shapes, array values stored in scalar booleans, and
+  array-valued `where` predicates. Comparison and logical shape errors
+  show the full operand types.
 
 - On `cpu_highway` with the SoA and CBT layouts, a block that stores a
   per-cell comparison into a local `array[bool, N]`, in the declaration
@@ -90,12 +102,13 @@ versions follow upstream end of life and can change in any release.
   64-bit minimum, `(-9223372036854775807LL - 1LL)`, on `cpu_highway` and
   `gpu_cuda_cpp`. `gpu_cuda_cpp` read the former literal as `+2^63`, and
   on `cpu_highway` the C++ compiler warned about an unsigned literal.
-- On `cpu_highway` with the SoA and CBT layouts, `&&` and `||` no longer
-  evaluate a right operand that holds an integer division when the left
-  operand already decides the result. A division guarded in this way, as
-  in `c && t > 0 && 10 / t > 2` with `c` a `bool` local set from a
-  per-cell comparison, stopped the program with an illegal instruction
-  at `t = 0`. Such a block now runs as a scalar loop.
+- Scalar `&&` and `||` short-circuit direct right-operand operations,
+  including guarded integer divisions on Highway SoA and CBT. Fortran
+  short-circuits in optimized builds. Random draws, user-function calls
+  and non-identifier `dot_prod` arguments evaluate with the statement.
+  On Highway and CUDA this also applies to non-identifier `matmul`
+  vector arguments and 1-D `sum` arguments that are neither names nor
+  direct lattice slices.
 - `dot_prod` of a constant `real` array with a `real32` array that is
   computed per cell, in either argument order, now converts each `real32`
   element to `real` and computes the sum in binary64 on `cpu_highway` and

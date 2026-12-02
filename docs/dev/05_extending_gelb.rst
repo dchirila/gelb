@@ -29,7 +29,8 @@ Adding an intrinsic
    ``TypeInferenceVisitor.visitIntrinsicFunctionCall_N`` looks the
    entry up (a streaming intrinsic also goes into the
    ``_STREAMING_INTRINSICS`` set of that method, which skips the
-   lattice-name argument and fixes the ``array[real, q]`` result) and
+   lattice-name argument and sets the result to ``array[<lattice_dtype>, q]``
+   using the lattice's element type) and
    ``TypePromotionVisitor.visitIntrinsicFunctionCall_N`` converts the
    arguments.  A scalar intrinsic also goes into ``SCALAR_INTRINSICS``,
    ``intrinsic_argument_types`` (the conversions

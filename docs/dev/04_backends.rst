@@ -62,7 +62,9 @@ The three generators
    the body being emitted. Operators and stores read these kinds to
    broadcast: a scalar beside a vector with ``hn::Set``, and a scalar
    ``bool`` beside a mask with ``hn::FirstN``, in ``==``, ``!=``, ``&&``
-   and ``||`` alike. Outside a vector body every value is a scalar.
+   and ``||`` alike. ``bool(v)`` on a vector uses
+   ``hn::Not(hn::Eq(v, hn::Zero(d)))``. Outside a vector body every value
+   is a scalar.
 
    A block that passes the structural gate ``_block_simd_eligible`` (a
    node class that fills a dense box wide enough for one vector, binary64
