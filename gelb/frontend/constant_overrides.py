@@ -11,6 +11,7 @@ automatically recomputed with the overridden values.
 from gelb.type_table import UnifiedTypeTable as Types
 
 import math
+import re
 
 from gelb.gelb_ast.ASTNodes import (
     ArrayDataType_N,
@@ -25,9 +26,12 @@ from gelb.utils.exceptions import GeLBException
 
 _REAL_TYPES = frozenset(Types.real_types)
 _INT_TYPES = frozenset(Types.integer_types)
+_INT_LITERAL = re.compile(r"[+-]?[0-9]+")
+_REAL_LITERAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_NONFINITE_REAL = re.compile(r"[+-]?(?:inf(?:inity)?|nan)", re.IGNORECASE)
 
 
-def parse_overrides(define_tuple):
+def parse_overrides(define_tuple, *, on_duplicate=None):
     """Parse ``('-D', 'N=512', '-D', 'TAU=0.8')``-style tuples.
 
     Parameters
@@ -35,6 +39,8 @@ def parse_overrides(define_tuple):
     define_tuple : tuple[str, ...]
         Each element is a ``NAME=VALUE`` string (Click already strips
         the ``-D`` flag).
+    on_duplicate : callable, optional
+        Called with the name when another value replaces an override.
 
     Returns
     -------
@@ -58,6 +64,8 @@ def parse_overrides(define_tuple):
             raise GeLBException(
                 f"Invalid override format '{item}': empty value for '{name}'.",
                 "Provide a value after '='.")
+        if name in overrides and on_duplicate is not None:
+            on_duplicate(name)
         overrides[name] = raw_value
     return overrides
 
@@ -79,22 +87,29 @@ def _parse_value_to_literal(raw_value, element_dtype, const_name):
     IntLiteral_N | RealLiteral_N | BoolLiteral_N
     """
     if element_dtype in _INT_TYPES:
-        try:
-            return IntLiteral_N(None, int(raw_value))
-        except ValueError:
+        if not _INT_LITERAL.fullmatch(raw_value):
             raise GeLBException(
                 f"Cannot parse '{raw_value}' as {element_dtype} for "
                 f"constant '{const_name}'.",
                 "Expected an integer value.")
+        digits = raw_value.lstrip('+-').lstrip('0') or '0'
+        negative = raw_value.startswith('-')
+        limit = str((1 << 63) if negative else (1 << 63) - 1)
+        if (len(digits), digits) > (len(limit), limit):
+            raise GeLBException(
+                f"Value '{raw_value}' for constant '{const_name}' is "
+                f"outside the range of {element_dtype}.",
+                "An integer override must fit in a signed 64-bit integer.")
+        value = int(digits)
+        return IntLiteral_N(None, -value if negative else value)
 
     if element_dtype in _REAL_TYPES:
-        try:
-            value = float(raw_value)
-        except ValueError:
+        if not (_REAL_LITERAL.fullmatch(raw_value) or _NONFINITE_REAL.fullmatch(raw_value)):
             raise GeLBException(
                 f"Cannot parse '{raw_value}' as {element_dtype} for "
                 f"constant '{const_name}'.",
                 "Expected a numeric value (e.g. 0.6, 1e-3).")
+        value = float(raw_value)
         if not math.isfinite(value):
             # the same rule as for a literal in the source: a value no
             # backend can spell is rejected here, not there

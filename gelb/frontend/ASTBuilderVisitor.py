@@ -856,9 +856,13 @@ class ASTBuilderVisitor(GeLBVisitor):
         if ctx.op.text == '+':
             return self.visit(ctx.expr())
         elif ctx.op.text == '-':
+            operand = ctx.expr()
+            literal = (self._int_literal(operand, error_ctx=ctx, negative=True)
+                       if isinstance(operand, GeLBParser.NonNegIntLiteralExprContext)
+                       else self.visit(operand))
             return UnaryMinusExpr_N(
                 code_range_from_ctx(ctx),
-                self.visit(ctx.expr())
+                literal
             )
         elif ctx.op.text == '!':
             return NotExpr_N(
@@ -924,7 +928,19 @@ class ASTBuilderVisitor(GeLBVisitor):
             self,
             ctx: GeLBParser.NonNegIntLiteralExprContext
     ):
-        return IntLiteral_N(code_range_from_ctx(ctx), int(ctx.value.text))
+        return self._int_literal(ctx)
+
+    def _int_literal(self, ctx, *, error_ctx=None, negative=False):
+        digits = ctx.value.text
+        limit = str((1 << 63) if negative else (1 << 63) - 1)
+        if (len(digits), digits) > (len(limit), limit):
+            sign = '-' if negative else ''
+            raise GeLBExTypeError(
+                IntLiteral_N(code_range_from_ctx(error_ctx or ctx), 0),
+                f"Integer literal {sign}{digits} is outside the range of int",
+                "Use a signed 64-bit integer from -9223372036854775808 "
+                "to 9223372036854775807.")
+        return IntLiteral_N(code_range_from_ctx(ctx), int(digits))
 
     # Visit a parse tree produced by GeLBParser#identifierExpr.
     def visitIdentifierExpr(

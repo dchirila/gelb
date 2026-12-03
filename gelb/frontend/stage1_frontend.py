@@ -45,6 +45,7 @@ from gelb.frontend.TypePromotionVisitor import TypePromotionVisitor
 from gelb.frontend.TypeValidationVisitor import TypeValidationVisitor
 from gelb.frontend.ConstantAssignmentValidationVisitor import ConstantAssignmentValidationVisitor
 from gelb.frontend.ParsingError import ParsingError
+from gelb.utils import config
 from gelb.utils.exceptions import *
 from gelb.utils.misc import ensure_file_is_not_empty_or_whitespace
 
@@ -73,7 +74,11 @@ def get_ast(start_rule, input_string):
     lexer = GeLBLexer(input_stream)
     token_stream = a4.CommonTokenStream(lexer)
     token_stream.fill()
-    
+    if token_stream.LT(1).type == a4.Token.EOF:
+        if running_within_pytest():
+            raise GeLBExEmptyInputFile()
+        raise GeLBExEmptyInputFile(config.GELB_FILE_NAME)
+
     parser = GeLBParser(token_stream)
     parser.removeErrorListeners()
     parser.addErrorListener(ParsingError())
