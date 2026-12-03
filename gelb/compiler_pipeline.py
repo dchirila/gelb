@@ -531,7 +531,17 @@ def compile_source(
     if options.defines:
         from gelb.frontend.constant_overrides import (
             parse_overrides, apply_constant_overrides)
-        overrides = parse_overrides(options.defines)
+        duplicate_names = []
+        overrides = parse_overrides(options.defines, on_duplicate=duplicate_names.append)
+        if duplicate_names:
+            from gelb.gelb_ast.ASTNodes import ConstantDefinitionStmt_N
+
+            statements = ast.global_constants.stmts if ast.global_constants is not None else ()
+            declared_lines = {stmt.name.name: stmt.code_range.start_line
+                              for stmt in statements if isinstance(stmt, ConstantDefinitionStmt_N)}
+            for name in dict.fromkeys(duplicate_names):
+                emit_warning(f"Constant '{name}' is overridden more than once with -D.",
+                             "The last override takes precedence.", declared_lines.get(name))
         ast = apply_constant_overrides(ast, overrides)
         record("apply_constant_overrides")
 

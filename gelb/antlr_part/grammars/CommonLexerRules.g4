@@ -155,7 +155,7 @@ STRING_LITERAL : '"' (~["])* '"' ;
 //                     END: Scalar literals                     //
 
 // Comments (to IGNORE)
-SINGLE_LINE_COMMENT : '//' ~[\r\n]* '\r'? '\n' -> channel(HIDDEN);
+SINGLE_LINE_COMMENT : '//' ~[\r\n]* -> channel(HIDDEN);
 MULTI_LINE_COMMENT : '/*' .*? '*/' -> channel(HIDDEN);
 
 // Identifier (i.e. names for user-defined entities)
