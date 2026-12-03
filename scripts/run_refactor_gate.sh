@@ -42,6 +42,18 @@ while (($#)); do
 done
 [[ -n $base && -d $snapshots && -d $baseline_values && -n $out ]] || { usage >&2; exit 2; }
 [[ $jobs =~ ^[1-9][0-9]*$ && $omp_threads =~ ^[1-9][0-9]*$ && $smoke_iters =~ ^[0-9]+$ ]] || exit 2
+unit_jobs=$((jobs < 16 ? jobs : 16))
+snap_jobs=$((jobs > 16 ? jobs : 16))
+syntax_jobs=$unit_jobs
+value_jobs=$((jobs < 12 ? jobs : 12))
+# Count physical cores once across sockets. Fall back to a single worker
+# when the system has no physical topology information.
+cores=$(lscpu --online --parse=CORE,SOCKET 2>/dev/null | awk -F, '
+    /^[0-9]+,[0-9]+$/ { seen[$0] = 1 }
+    END { print length(seen) }') || cores=0
+repro_jobs=$((cores / omp_threads))
+repro_jobs=$((repro_jobs < 1 ? 1 : repro_jobs > 8 ? 8 : repro_jobs))
+repro_jobs=$((repro_jobs < jobs ? repro_jobs : jobs))
 [[ $emission_mode == byte || $emission_mode == structural ]] || exit 2
 [[ -z $fuzz_dir || ( -d $fuzz_dir && -d $fuzz_baseline ) ]] || { echo 'fuzz runs need both corpus and baseline' >&2; exit 2; }
 tree=$(realpath "$tree") snapshots=$(realpath "$snapshots")
@@ -101,7 +113,7 @@ base_guard() {
 }
 value_guard() {
     base_guard && uv run python "$value_gate" verify-sources --tree "$tree" --baseline "$baseline_values/$1" \
-        --configs "$configs" --omp-threads "$omp_threads" -j "$jobs" "${@:2}"
+        --configs "$configs" --omp-threads "$omp_threads" -j "$value_jobs" "${@:2}"
 }
 reference() {
     local variant=$1 root path matches
@@ -119,7 +131,7 @@ reference() {
     echo "missing or ambiguous snapshot: $variant" >&2; return 1
 }
 emit() {
-    uv run python "$snapshot_tool" snapshot -j 16 -o "$out/emissions/$1" --variant "$1"
+    uv run python "$snapshot_tool" snapshot -j "$snap_jobs" -o "$out/emissions/$1" --variant "$1"
 }
 build_guard() {
     local kind=$1 selected=$2
@@ -147,10 +159,10 @@ for variant in default soa aos cbt plain strict; do
     baseline=$(reference "$variant")
     run "emission-$variant" uv run python "$snapshot_tool" compare -o "$baseline" --variant "$variant" \
         --candidate "$out/emissions/$variant" --emission-mode "$emission_mode" --allow-changed "$allow_emission"
-    run "syntax-$variant" uv run python "$snapshot_tool" syntax -j 8 -o "$out/emissions/$variant"
+    run "syntax-$variant" uv run python "$snapshot_tool" syntax -j "$syntax_jobs" -o "$out/emissions/$variant"
 done
-run diff-backends uv run python "$tree/scripts/emission_snapshot.py" diff-backends -j 16
-run unit uv run pytest -q --durations=25 --basetemp "$scratch/pytest-unit" "$tree/gelb/tests/unit"
+run diff-backends uv run python "$tree/scripts/emission_snapshot.py" diff-backends -j "$snap_jobs"
+run unit uv run pytest -q -n "$unit_jobs" --durations=25 --basetemp "$scratch/pytest-unit" "$tree/gelb/tests/unit"
 uv run python - <<'PY' > "$out/ci-files.txt"
 from pathlib import Path
 from gelb.tests.unit.test_ci_integration_coverage import ci_files
@@ -162,7 +174,7 @@ mapfile -t ci < "$out/ci-files.txt"
 run integration-ci49 uv run pytest -q -n "$jobs" --durations=25 --basetemp "$scratch/pytest-ci" "${ci[@]}"
 repro=$(uv run python "$value_gate" reproducibility-needed --tree "$tree" --base "$base")
 if [[ $repro == RUN ]]; then
-    run reproducibility uv run pytest -q --basetemp "$scratch/pytest-repro" gelb/tests/integration/test_reproducibility.py
+    run reproducibility uv run pytest -q -n "$repro_jobs" --basetemp "$scratch/pytest-repro" gelb/tests/integration/test_reproducibility.py
 else
     printf 'reproducibility: SKIP\n' | tee -a "$out/results.txt"
 fi
@@ -174,6 +186,10 @@ if ((!skip_smoke)); then
         --run-smoke --smoke-backends="${smoke_backends//cpu_fortran_serial/serial}" --smoke-iters="$smoke_iters"
 fi
 for kind in plain-build smoke; do
+    if { [[ $kind == plain-build ]] && ((skip_plain)); } || { [[ $kind == smoke ]] && ((skip_smoke)); }; then
+        printf 'hashes-%s: SKIP\n' "$kind" | tee -a "$out/results.txt"
+        continue
+    fi
     selected=$backends; if [[ $kind == smoke ]]; then selected=$smoke_backends; fi
     run "hashes-$kind" uv run python "$value_gate" record-build-hashes --tree "$tree" --kind "$kind" \
         --build-hashes "$out/build_hashes" --backends "$selected" --smoke-iters "$smoke_iters" -j "$jobs"
@@ -192,7 +208,7 @@ PY
 for mode in default strict; do
     flags=(); if [[ $mode == strict ]]; then flags+=(--strict-fp); fi
     if ((!skip_values)); then
-        run "values-$mode" uv run python "$value_gate" record --tree "$tree" --out "$out/values/$mode" --configs "$configs" --omp-threads "$omp_threads" -j "$jobs" "${flags[@]}"
+        run "values-$mode" uv run python "$value_gate" record --tree "$tree" --out "$out/values/$mode" --configs "$configs" --omp-threads "$omp_threads" -j "$value_jobs" "${flags[@]}"
         run "baseline-$mode" uv run python "$value_gate" compare-baseline --baseline "$baseline_values/$mode" --candidate "$out/values/$mode" \
             --allow-changed "$allow_value" --allow-changed-headers "$allow_headers"
     fi

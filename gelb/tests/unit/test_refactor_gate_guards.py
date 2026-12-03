@@ -255,6 +255,14 @@ def test_shell_skip_verdicts_and_independent_routing(tmp_path, skip, stage, fail
         assert not any('record' in c or 'pytest' in c for c in calls)
     else:
         assert 'reproducibility: SKIP\n' in results
+        for kind in ('plain-build', 'smoke'):
+            skipped = skip == f'--skip-{kind}'
+            assert f'hashes-{kind}: {"SKIP" if skipped else "PASS"}\n' in results
+            records = [call for call in calls if 'record-build-hashes' in call
+                       and call[call.index('--kind') + 1] == kind]
+            assert len(records) == int(not skipped)
+            if skipped:
+                assert f'hashes-{kind}: PASS' not in results.splitlines()
         for call in calls:
             if 'compare-baseline' in call:
                 assert 'value.gelb' in call and 'emission.gelb' not in call
@@ -281,6 +289,47 @@ def shell_fixture(tmp_path, *, layout='', extra=(), stub=STUB, env_extra=None):
         '--out', str(out), *extra], env=env, capture_output=True, text=True)
     calls = [json.loads(line) for line in commands.read_text().splitlines()]
     return result, out, calls
+
+
+@pytest.mark.parametrize('jobs,omp,cores,repro', [
+    (24, 4, 16, 4),
+    (24, 1, 16, 8),
+    (2, 1, 16, 2),
+    (16, 8, 2, 1),
+    (16, 4, None, 1),
+])
+def test_shell_parallel_worker_limits(tmp_path, monkeypatch, jobs, omp, cores, repro):
+    topology_bin = tmp_path / 'topology'
+    topology_bin.mkdir()
+    lscpu = topology_bin / 'lscpu'
+    # Two hardware threads per core, with core IDs reused across sockets.
+    rows = [f'{core % 2},{core // 2}' for core in range(cores or 0)] * 2
+    lscpu.write_text('#!/bin/sh\n' + (
+        f"printf '%s\\n' '#CORE,SOCKET' {' '.join(rows)}\n"
+        if cores is not None else 'exit 1\n'))
+    lscpu.chmod(0o755)
+    monkeypatch.setenv('PATH', str(topology_bin) + os.pathsep + os.environ['PATH'])
+    result, _, calls = shell_fixture(tmp_path, extra=('--jobs', str(jobs), '--omp-threads', str(omp)),
+                                     env_extra={'REPRO': 'RUN'})
+    assert result.returncode == 0, result.stderr
+
+    def pytest_call(path):
+        call, = [c for c in calls if 'pytest' in c and c[-1].endswith(path)]
+        return call
+
+    unit = pytest_call('/tests/unit')
+    assert unit[unit.index('-n') + 1] == str(min(jobs, 16))
+    reproducibility = pytest_call('/test_reproducibility.py')
+    assert reproducibility[reproducibility.index('-n') + 1] == str(repro)
+    assert '-n' not in pytest_call('/tests/numeric')
+    for call in calls:
+        if 'snapshot' in call or 'diff-backends' in call:
+            assert call[call.index('-j') + 1] == str(max(jobs, 16))
+        elif 'syntax' in call:
+            assert call[call.index('-j') + 1] == str(min(jobs, 16))
+        elif 'record' in call and '/values/' in call[call.index('--out') + 1]:
+            assert call[call.index('-j') + 1] == str(min(jobs, 12))
+            assert call[call.index('--omp-threads') + 1] == str(omp)
 
 
 @pytest.mark.parametrize('layout', ['', 'emis_', 'emis_b5_'])
