@@ -1311,18 +1311,20 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
 
     def _try_fold_inverse(self, node, args):
         if len(args) != 1 or not self._is_constant_array(args[0]):
-            return None
+            raise GeLBExTypeError(
+                node, "Cannot evaluate inverse() at compile time.",
+                "Evaluate inverse() in global_constants with a matrix literal, "
+                "a named constant, or a supported matrix intrinsic.")
         import sympy
+        from sympy.matrices.exceptions import NonInvertibleMatrixError
         data = self._matrix_data(node, args[0])
         sp = sympy.Matrix(data)
         try:
             sp_inv = sp.inv()
-        except sympy.matrices.common.NonInvertibleMatrixError:
-            raise GeLBException(
-                f"Singular matrix at {node.code_range}: "
-                f"cannot compute inverse (determinant is zero)",
-                "Check that the matrix passed to inverse() is non-singular"
-            )
+        except NonInvertibleMatrixError:
+            raise GeLBExTypeError(
+                node, "Singular matrix: cannot compute inverse (determinant is zero)",
+                "Check that the matrix passed to inverse() is non-singular.") from None
         result = self._matrix_to_ast(self._sympy_rows(sp_inv), node.code_range, node)
         if result is None:
             raise self._matrix_diagnostic(node, "The inverse")
@@ -1330,7 +1332,10 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
 
     def _try_fold_determinant(self, node, args):
         if len(args) != 1 or not self._is_constant_array(args[0]):
-            return None
+            raise GeLBExTypeError(
+                node, "Cannot evaluate determinant() at compile time.",
+                "Evaluate determinant() in global_constants with a matrix literal, "
+                "a named constant, or a supported matrix intrinsic.")
         import sympy
         data = self._matrix_data(node, args[0])
         det_val = float(sympy.Matrix(data).det())
@@ -1752,9 +1757,11 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
                 if all(isinstance(n, IntLiteral_N) for n in (r.low, r.high)):
                     lo, hi = r.low.value, r.high.value
                     if not 0 <= lo <= hi < size:
+                        bound_calls = "".join(dict.fromkeys(
+                            (value_of_call_text(r.low), value_of_call_text(r.high))))
                         raise GeLBExTypeError(
                             r, f"Array index range {lo}:{hi} is outside 0..{size - 1} or reversed"
-                            f"{value_of_call_text(r.low)}{value_of_call_text(r.high)}"
+                            f"{bound_calls}"
                             f"{call_chain_text(self._chain)}",
                             "Use increasing bounds within the declared array extent.")
         if store or arr is None or not all(

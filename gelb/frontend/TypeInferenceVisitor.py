@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 from gelb.frontend.ASTBaseVisitor import ASTBaseVisitor
+from gelb.frontend.ImplicitsRefsClashPreventerVisitor import reference_position
 from gelb.frontend.implicit_symbols import DIMENSION_CONSTANT_NAMES
 from gelb.frontend.visitor_mixins import BinaryOperationMixin, ArrayLiteralProcessingMixin, ProgramTraversalMixin
 from gelb.gelb_ast.ASTNodes import *
@@ -1008,7 +1009,7 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
         if array_dimensions is not None:
             array_dim_names = set(DIMENSION_CONSTANT_NAMES[:len(array_dimensions)])
 
-        for symbol_ref in expr.get_referenced_symbols():
+        for symbol_ref in sorted(expr.get_referenced_symbols(), key=reference_position):
             name = symbol_ref.name
             if name in array_dim_names:
                 continue

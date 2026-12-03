@@ -508,3 +508,18 @@ def test_wall_offset_checks_only_existing_grid_cells(monkeypatch, offset):
     )
     with pytest.raises(GeLBExStencilError, match='Out-of-bounds lattice access'):
         _check_walls(source)
+
+
+@pytest.mark.parametrize(("edge", "offset"), [(7, -8), (0, 8)])
+def test_wall_offset_checks_outermost_unsafe_cell(edge, offset):
+    source = _custom_2d_program(
+        initializer_content="f.out[x, y | :] = 0;",
+        geometry_content=f"nodes[:, :] = BULK; nodes[{edge}:{edge}, :] = WALL;",
+    ).replace(
+        "node_class WALL(Init, Dyn, Out);", "node_class WALL(Init, Edge, Out);",
+    ).replace(
+        "node_classes {",
+        f"dynamic Edge {{ f.out[x, y | 0] = f.in[x {offset:+d}, y | 0]; }}\nnode_classes {{",
+    )
+    with pytest.raises(GeLBExStencilError, match="Out-of-bounds lattice access: block 'Edge'"):
+        _check_walls(source)
