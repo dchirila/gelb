@@ -414,22 +414,21 @@ def _check_matmul_arguments(function_name, arguments, node):
     if dims_a is None or dims_b is None:
         return  # cannot validate statically
 
-    if len(dims_a) < 2:
+    if len(dims_a) != 2:
         raise GeLBExTypeError(
             node,
             f"First argument to '{function_name}' must be a 2D array (matrix), got {len(dims_a)}D",
             f"Usage: {function_name}(matrix, vector_or_matrix)"
         )
 
-    # Inner dimension check
-    inner_a = dims_a[-1]  # last dim of A
-    if len(dims_b) == 1:
-        inner_b = dims_b[0]  # vector size
-    elif len(dims_b) >= 2:
-        inner_b = dims_b[0]  # first dim of B
-    else:
-        return
+    if len(dims_b) not in (1, 2):
+        raise GeLBExTypeError(
+            node,
+            f"Second argument to '{function_name}' must be a 1D or 2D array, got {len(dims_b)}D",
+            f"Usage: {function_name}(matrix, vector_or_matrix)"
+        )
 
+    inner_a, inner_b = dims_a[1], dims_b[0]
     if inner_a != inner_b:
         raise GeLBExTypeError(
             node,
@@ -448,15 +447,12 @@ def _compute_matmul_return_type(function_name, arguments, node, code_range):
     dims_a = _extract_shape_dims(type_a)
     dims_b = _extract_shape_dims(type_b)
 
-    if dims_a is not None and dims_b is not None:
+    result_shape = _make_unknown_shape(code_range)
+    if dims_a is not None and len(dims_a) == 2 and dims_b is not None:
         if len(dims_b) == 1:
-            # Matrix-vector: result is 1D array of size dims_a[0]
             result_shape = IntLiteral_N(code_range, dims_a[0])
-        else:
-            # Matrix-matrix: result is 2D {dims_a[0], dims_b[1]}
+        elif len(dims_b) == 2:
             result_shape = _make_2d_shape(code_range, dims_a[0], dims_b[1])
-    else:
-        result_shape = _make_unknown_shape(code_range)
 
     return ArrayDataType_N(code_range, promoted, result_shape)
 
@@ -567,7 +563,8 @@ def _compute_streaming_dfs_return_type(function_name, arguments, node, code_rang
     """
     vel_set = arguments[-1]  # The {EX, EY, ...} array literal
     # vel_set is an Array1DLiteral_N containing the velocity arrays
-    if hasattr(vel_set, 'value') and hasattr(vel_set.value, 'elements'):
+    if (hasattr(vel_set, 'value') and hasattr(vel_set.value, 'elements')
+            and vel_set.value.elements):
         first_vel = vel_set.value.elements[0]
         if hasattr(first_vel, 'inferred_type') and first_vel.inferred_type is not None:
             # Get q from the velocity array's shape

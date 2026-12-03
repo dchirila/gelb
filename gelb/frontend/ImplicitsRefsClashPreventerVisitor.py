@@ -17,8 +17,11 @@ from gelb.utils.exceptions import (
 )
 
 
-def _position(sref):
-    return (sref.code_range.start_line, sref.code_range.start_col)
+def reference_position(sref):
+    cr = sref.code_range
+    if cr is None:
+        return (float('inf'), float('inf'), sref.name)
+    return (cr.start_line, cr.start_col, sref.name)
 
 
 class ImplicitsRefsClashPreventerVisitor(ASTBaseVisitor):
@@ -28,7 +31,7 @@ class ImplicitsRefsClashPreventerVisitor(ASTBaseVisitor):
     def check_node_symbol_refs(self, node):
         # In source order, so that the first problem in the block is the
         # one reported, on every run.
-        for sref in sorted(node.get_referenced_symbols(), key=_position):
+        for sref in sorted(node.get_referenced_symbols(), key=reference_position):
             self.check_ref_for_clashes(sref, node)
 
     def check_ref_for_clashes(self, ref, node):
@@ -93,7 +96,7 @@ class ImplicitsRefsClashPreventerVisitor(ASTBaseVisitor):
                         # is the same on every run.
                         for sref in sorted(
                                 stmt.value.get_referenced_symbols(),
-                                key=_position):
+                                key=reference_position):
                             if sref.name not in RUNTIME_IMPLICIT_SYMBOL_NAMES:
                                 continue
                             error = (
@@ -260,5 +263,5 @@ class ImplicitsRefsClashPreventerVisitor(ASTBaseVisitor):
         # The block, not the statement, decides what is allowed: the
         # coordinates are legal inside `where` predicates here.
         for stmt in node.stmts:
-            for sref in stmt.get_referenced_symbols():
+            for sref in sorted(stmt.get_referenced_symbols(), key=reference_position):
                 self.check_ref_for_clashes(sref, node)

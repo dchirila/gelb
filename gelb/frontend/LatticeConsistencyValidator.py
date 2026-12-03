@@ -7,8 +7,13 @@ from gelb.utils.exceptions import GeLBException
 
 class LatticeConsistencyValidationError(GeLBException):
     """Exception raised when lattices have inconsistent grid properties."""
-    def __init__(self, message, code_range=None):
-        super().__init__(message, code_range)
+    def __init__(self, lattice_node, message, hint):
+        self.node = lattice_node
+        super().__init__(message, hint)
+
+    def _source_location(self):
+        cr = self.node.code_range
+        return cr.start_line, cr.start_col
 
 
 class LatticeConsistencyValidator(ASTBaseVisitor):
@@ -40,21 +45,21 @@ class LatticeConsistencyValidator(ASTBaseVisitor):
         first_lattice = node.stmts.elements[0]
         
         # Check all subsequent lattices against the first
-        for i, lattice in enumerate(node.stmts.elements[1:], start=1):
+        for lattice in node.stmts.elements[1:]:
             # Check grid_size consistency
             if not self._grid_sizes_equal(first_lattice.grid_size, lattice.grid_size):
                 raise LatticeConsistencyValidationError(
-                    f"Lattice '{lattice.name}' has different grid_size than lattice '{first_lattice.name}'. "
-                    f"All lattices must have identical grid dimensions in GeLB v1.",
-                    lattice.code_range
+                    lattice,
+                    f"Lattice '{lattice.name.name}' has different grid_size than lattice '{first_lattice.name.name}'.",
+                    "All lattices must have identical grid dimensions in GeLB v1."
                 )
             
             # Check periodicity consistency
             if not self._periodicities_equal(first_lattice.periodicity, lattice.periodicity):
                 raise LatticeConsistencyValidationError(
-                    f"Lattice '{lattice.name}' has different periodicity than lattice '{first_lattice.name}'. "
-                    f"All lattices must have identical periodicity settings in GeLB v1.",
-                    lattice.code_range
+                    lattice,
+                    f"Lattice '{lattice.name.name}' has different periodicity than lattice '{first_lattice.name.name}'.",
+                    "All lattices must have identical periodicity settings in GeLB v1."
                 )
         
         return node

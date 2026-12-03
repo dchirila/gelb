@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 from gelb.frontend.ASTBaseVisitor import ASTBaseVisitor
+from gelb.frontend.ImplicitsRefsClashPreventerVisitor import reference_position
 from gelb.frontend.implicit_symbols import (
     dimensionality_from_program,
     implicit_symbols_for_block,
@@ -40,7 +41,7 @@ class SymbolsTablesBuilderVisitor(ASTBaseVisitor):
         """
         if node.symbol_defs is not None:
             # check that all referenced symbols were actually defined
-            for sref in node.get_referenced_symbols():
+            for sref in sorted(node.get_referenced_symbols(), key=reference_position):
                 if not node.symbol_defs.contains(sref.name):
                     unresolved_symbols_to_allow = set(self.implicit_symbols)
                     if (
@@ -102,7 +103,8 @@ class SymbolsTablesBuilderVisitor(ASTBaseVisitor):
                 if sdef.tag == "constant definition":
                     # check that no constant is defined in terms of itself
                     sdefval = sdef.value
-                    referenced_symbols = sdefval.value.get_referenced_symbols()
+                    referenced_symbols = sorted(sdefval.value.get_referenced_symbols(),
+                                                key=reference_position)
                     for symbol_ref in referenced_symbols:
                         if symbol_ref.name == sdef.name:
                             raise GeLBExSymbolConstantRecursion(symbol_ref)
