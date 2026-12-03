@@ -23,6 +23,7 @@ CONFIG = ManualPdfConfig(
     tex_filename="GeLB_Developer_Manual.tex",
     pdf_filename="GeLB_Developer_Manual.pdf",
     xelatex_install_hint="Install with: brew install --cask mactex",
+    exclude_patterns=("index.rst", "usrman.rst", "user"),
 )
 
 

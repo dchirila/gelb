@@ -62,7 +62,8 @@ Top-level directories
    exact value hashes, compare revisions and strict backend contracts),
    :source:`scripts/run_refactor_gate.sh` (the complete local compiler
    gate, :doc:`06_testing`), :source:`scripts/regenerate_antlr.sh`
-   (rebuild the parser), :source:`scripts/gelb_bootstrap.sh` (create
+   (rebuild the parser), :source:`scripts/gen_pipeline_flowchart.py`
+   (regenerate the pipeline figures), :source:`scripts/gelb_bootstrap.sh` (create
    the ``uv`` environment and, through
    :source:`scripts/gelb-shell-setup`, put its ``.venv/bin`` on
    ``PATH``), :source:`scripts/build_manual_pdfs.py`

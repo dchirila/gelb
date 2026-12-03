@@ -99,8 +99,14 @@ Adding a validation pass
 3. A wrapper in :source:`gelb/frontend/stage1_frontend.py` or
    :source:`gelb/midware/stage2_midware.py`, and the call plus
    ``record(name)`` at its place in ``compile_source`` of
-   :source:`gelb/compiler_pipeline.py`.
-4. The expected sequences in
+   :source:`gelb/compiler_pipeline.py`. Add a ``PipelinePassSpec`` to
+   ``PIPELINE_PASS_SPECS`` in the same file, with the recorded name,
+   execution order, profiles and condition for the pass.
+4. Regenerate ``docs/figs/compilation_pipeline.svg`` and
+   ``docs/figs/compilation_pipeline.pdf`` from the repository root with
+   ``uv run python scripts/gen_pipeline_flowchart.py``.
+   :source:`gelb/tests/unit/test_pipeline_flowchart.py` checks both figures.
+5. The expected sequences in
    :source:`gelb/tests/unit/test_compiler_pipeline.py`, tests under
    :source:`gelb/tests/unit/validation/` or
    :source:`gelb/tests/unit/midware/` written with the helpers of
