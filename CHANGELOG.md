@@ -78,6 +78,22 @@ versions follow upstream end of life and can change in any release.
 
 ### Fixed
 
+- Accept a final `//` comment without a newline and report comment-only
+  files as empty. Diagnostics for expressions and literals mark their full
+  source spans.
+
+- Reject integer literals and `-D` values outside the signed 64-bit range.
+  Overrides require valid literal spellings. Repeated `-D` overrides of the
+  same name produce a warning, and the last value still wins.
+  The literal `9223372036854775808` requires a direct unary minus, so
+  `-9223372036854775808` and `x + (-9223372036854775808)` are valid
+  while `x - 9223372036854775808` is rejected.
+
+- Report invalid `matmul` ranks, singular matrices, inconsistent lattice
+  declarations and non-foldable `inverse` or `determinant` calls as located
+  diagnostics. Array index errors point to the first offending reference
+  and show each bound call once.
+
 - Minimum signed 64-bit spatial offsets select the correct periodic cell on
   CUDA.
 - Wall-axis validation bounds its work by the grid size, including for very
