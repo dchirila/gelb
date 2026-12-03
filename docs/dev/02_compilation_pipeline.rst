@@ -8,10 +8,17 @@ shared frontend and midware passes.  ``gelbc`` calls it (through
 --diagnostics-json`` with ``DIAGNOSTICS``, and the ``gelb-view``
 analysis modes (through :source:`gelb/midware/program_analysis.py`)
 with ``PROGRAM_ANALYSIS``; the three are the ``PipelineProfile``
-enum.  Each pass in that shared pipeline is followed by ``record(name)``, so
-``CompilationResult.pass_names`` is the executed sequence, and
-:source:`gelb/tests/unit/test_compiler_pipeline.py` asserts it per
-profile.  The frontend passes are wrapped by the functions of
+enum. The ordered ``PIPELINE_PASS_SPECS`` catalog describes the profiles,
+option conditions and named AST captures. Each ``record(name)`` validates
+the executed pass against that catalog and requests its capture, if any.
+``CompilationResult.pass_names`` lists the passes executed inside
+``compile_source``. Use ``pipeline_pass_specs_for(profile, options)`` to
+query that sequence, or pass ``include_deferred=True`` to include the
+geometry and invariant checks that normal CLI codegen runs after validating
+output mode and storage layout. ``STAGE25_PASS_SPECS`` catalogs the separate
+C-family preparation sequence.
+
+The frontend passes are wrapped by the functions of
 :source:`gelb/frontend/stage1_frontend.py` and the midware checks by
 those of :source:`gelb/midware/stage2_midware.py`;
 ``apply_constant_overrides``, ``sequence_draws``, ``inline_functions``,
@@ -36,6 +43,21 @@ and the midware passes from ``validate_streaming_intrinsic_args`` to
 ``require_stencils``) and none of the coverage, wall,
 write-destination or lint checks
 (:source:`gelb/tests/unit/test_compiler_pipeline.py`).
+
+Pipeline flowchart
+==================
+
+.. figure:: ../figs/compilation_pipeline.*
+   :align: center
+   :width: 92%
+   :alt: The compiler stages, profile branches, invariant checks and backend handoffs.
+
+   Pass order for the three compiler profiles and the two code-generation paths.
+
+Regenerate both figure formats with
+``uv run python scripts/gen_pipeline_flowchart.py``.
+Add ``--check`` to verify the committed figures or use ``--out-dir`` to
+generate them in a separate directory.
 
 Frontend
 ========

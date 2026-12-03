@@ -22,10 +22,13 @@ class ManualPdfConfig:
         "user/figures", "figs", "images", "_static")
     xelatex_install_hint: str = (
         "Install a TeX distribution with XeLaTeX support.")
+    exclude_patterns: tuple[str, ...] = ()
+    suppress_warnings: tuple[str, ...] = ()
 
 
 def generate_sphinx_config(config: ManualPdfConfig) -> str:
     """Generate the temporary Sphinx configuration."""
+    excluded = ["_build", "Thumbs.db", ".DS_Store", *config.exclude_patterns]
     return f'''# Minimal Sphinx configuration for PDF generation
 import pathlib
 import sys
@@ -46,7 +49,7 @@ release = '1.0'
 # General configuration
 extensions = []
 templates_path = []
-exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
+exclude_patterns = {excluded!r}
 
 # The master toctree document
 master_doc = {config.master_doc!r}
@@ -106,7 +109,7 @@ latex_documents = [
      'Dragos-Bogdan Chirila', 'manual'),
 ]
 
-suppress_warnings = []
+suppress_warnings = {list(config.suppress_warnings)!r}
 '''
 
 
