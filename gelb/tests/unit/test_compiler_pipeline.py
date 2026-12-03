@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for canonical compiler pipeline profiles."""
 
+import pytest
+
 from gelb.compiler_pipeline import (
     PipelineOptions, PipelineProfile, build_backend_context, compile_file)
 from gelb.tests.test_utils import minimal_gelb_program_1d
@@ -239,3 +241,145 @@ def test_deferred_cli_checks_stage2_after_geometry(tmp_path, monkeypatch):
     assert isinstance(run.exception, RuntimeError)
     assert str(run.exception) == "boundary reached"
     assert events == ["geometry", "invariant"]
+
+
+@pytest.mark.parametrize('profile', list(PipelineProfile))
+@pytest.mark.parametrize('require_stencils,require_geometry', [
+    (True, True), (True, False), (False, True), (False, False),
+])
+@pytest.mark.parametrize('flags', [
+    {},
+    {'enable_scalar_cse': False, 'enable_slice_simplify': False, 'geometry_lint': False},
+    {'defines': ('N=33',), 'enable_collinearity_rewrite': True, 'geometry_lint': True},
+])
+def test_registry_matches_pipeline_trace(profile, require_stencils, require_geometry, flags):
+    from gelb.compiler_pipeline import compile_source, pipeline_pass_specs_for
+
+    stages = []
+    options = PipelineOptions(
+        capture_ast=lambda _, stage: stages.append(stage),
+        require_stencils=require_stencils, require_geometry=require_geometry, **flags)
+    source = minimal_gelb_program_1d(global_constants_content='const int N = 32;')
+    specs = pipeline_pass_specs_for(profile, options)
+    result = compile_source(source, profile, options)
+    assert result.pass_names == tuple(spec.name for spec in specs)
+    captures = [spec.capture_stage for spec in specs if spec.capture_stage is not None]
+    if profile is not PipelineProfile.PROGRAM_ANALYSIS:
+        captures.append('midware')
+    assert stages == captures
+
+
+def test_pipeline_ast_captures_with_all_rewrites_enabled():
+    from gelb.compiler_pipeline import compile_source
+
+    stages = []
+    compile_source(minimal_gelb_program_1d(), PipelineProfile.CODEGEN, PipelineOptions(
+        capture_ast=lambda _, stage: stages.append(stage),
+        enable_collinearity_rewrite=True,
+        enable_scalar_cse=True,
+        enable_slice_simplify=True,
+    ))
+
+    assert stages == [
+        "parsing",
+        "symbols",
+        "constants",
+        "ranges",
+        "types",
+        "promotions",
+        "constant_folding",
+        "function_inlining",
+        "constant_folding_after_inlining",
+        "intrinsic_arg_hoisting",
+        "collinearity_rewrite",
+        "scalar_block_cse",
+        "slice_df_expansion",
+        "midware",
+    ]
+
+
+def test_pipeline_rejects_mismatched_registry_name(monkeypatch):
+    from dataclasses import replace
+    import gelb.compiler_pipeline as pipeline
+
+    parse, *remaining = pipeline.PIPELINE_PASS_SPECS
+    monkeypatch.setattr(pipeline, "PIPELINE_PASS_SPECS",
+                        (replace(parse, name="different_parse"), *remaining))
+
+    with pytest.raises(RuntimeError, match=r"^Pipeline registry expected different_parse, recorded parse$"):
+        pipeline.compile_source(minimal_gelb_program_1d(), PipelineProfile.CODEGEN)
+
+
+def test_pipeline_rejects_unconsumed_registry_entry(monkeypatch):
+    import gelb.compiler_pipeline as pipeline
+
+    extra_pass = pipeline.PipelinePassSpec("extra_pass", "G2", "An unexecuted check")
+    monkeypatch.setattr(pipeline, "PIPELINE_PASS_SPECS", (*pipeline.PIPELINE_PASS_SPECS, extra_pass))
+
+    with pytest.raises(RuntimeError, match=r"^Pipeline ended before extra_pass$"):
+        pipeline.compile_source(minimal_gelb_program_1d(), PipelineProfile.CODEGEN)
+
+
+@pytest.mark.parametrize('geometry_lint', [True, False])
+def test_registry_deferred_suffix_matches_cli(tmp_path, monkeypatch, geometry_lint):
+    from functools import wraps
+    from click.testing import CliRunner
+    import gelb.compiler_pipeline as pipeline
+    import gelb.frontend.ASTInvariantValidator as validator
+    import gelb.midware.stage2_midware as midware
+    from gelb.gelbc import cli
+
+    events = []
+
+    def spy(module, attr, pass_name):
+        original = getattr(module, attr)
+
+        @wraps(original)
+        def run(*args, **kwargs):
+            events.append(pass_name)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(module, attr, run)
+
+    spy(pipeline, '_resolve_geometry', 'resolve_geometry')
+    spy(midware, 'validate_boundary_access', 'validate_boundary_access')
+    spy(midware, 'validate_write_destinations', 'validate_write_destinations')
+    spy(midware, 'validate_cross_nc_df_coverage', 'validate_df_coverage')
+    spy(pipeline, '_geometry_lint_warnings', 'geometry_lint')
+    spy(validator, 'check_stage2', 'check_stage2')
+    options = PipelineOptions(require_stencils=True, geometry_lint=geometry_lint)
+    profile = PipelineProfile.CODEGEN
+    in_pipeline = pipeline.pipeline_pass_specs_for(profile, options)
+    with_cli = pipeline.pipeline_pass_specs_for(profile, options, include_deferred=True)
+    assert with_cli[:len(in_pipeline)] == in_pipeline
+
+    args = [str(_write_program(tmp_path)), '-b', 'cpu_fortran_serial',
+            '-o', str(tmp_path / 'out.f90')]
+    if not geometry_lint:
+        args.append('--no-geometry-lint')
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert events == [spec.name for spec in with_cli[len(in_pipeline):]]
+
+
+def test_stage25_registry_matches_pass_and_capture_order(monkeypatch):
+    from gelb.compiler_pipeline import STAGE25_PASS_SPECS, prepare_c_family_ast
+    from gelb.midware import c_family_lowering
+
+    observed = []
+
+    def step(name):
+        return lambda _: observed.append(name)
+
+    for name in ('desugar_local_array_slices', 'lift_matmul_args', 'lift_sum_args',
+                 'expand_literal_slice_stores', 'canonicalize_types',
+                 'check_c_lowering', 'check_stage2'):
+        monkeypatch.setattr(c_family_lowering, name, step(name))
+
+    prepare_c_family_ast(object(), capture_ast=lambda _, stage: observed.append(stage))
+    expected = []
+    for spec in STAGE25_PASS_SPECS:
+        expected.append(spec.name)
+        if spec.capture_stage is not None:
+            expected.append(spec.capture_stage)
+    assert observed == expected

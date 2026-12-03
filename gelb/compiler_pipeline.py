@@ -24,6 +24,8 @@ __all__ = [
     "PipelineProfile", "PipelineOptions", "CompilationResult", "BackendContext",
     "build_backend_context", "compile_file", "compile_source",
     "resolve_geometry_for_compile", "prepare_c_family_ast",
+    "PipelinePassSpec", "PIPELINE_PASS_SPECS", "STAGE25_PASS_SPECS",
+    "pipeline_pass_specs_for",
 ]
 
 
@@ -58,6 +60,135 @@ class PipelineOptions:
     # native flags.
     strict_fp: bool = False
     strict_invariants: bool = True
+
+
+@dataclass(frozen=True)
+class PipelinePassSpec:
+    """One named step in the order used by a compiler profile."""
+
+    name: str
+    stage: str
+    summary: str
+    profiles: tuple[PipelineProfile, ...] = tuple(PipelineProfile)
+    condition: str | None = None
+    capture_stage: str | None = None
+
+    @property
+    def optional(self) -> bool:
+        return self.condition is not None
+
+
+_CODEGEN = (PipelineProfile.CODEGEN,)
+_LOWERING = (*_CODEGEN, PipelineProfile.DIAGNOSTICS)
+_ANALYSIS = (PipelineProfile.PROGRAM_ANALYSIS,)
+
+PIPELINE_PASS_SPECS: tuple[PipelinePassSpec, ...] = (
+    PipelinePassSpec("parse", "1a", "Parse a GeLB program", capture_stage="parsing"),
+    PipelinePassSpec("validate_ast_root", "1a", "Check the program structure"),
+    PipelinePassSpec("validate_lattice_access_context", "1a", "Check access sites"),
+    PipelinePassSpec("validate_block_signatures", "1a", "Check block signatures"),
+    PipelinePassSpec("prevent_symbol_ref_implicit_clashes", "1a", "Check reserved references"),
+    PipelinePassSpec("build_symbols_tables", "1a", "Build symbol tables", capture_stage="symbols"),
+    PipelinePassSpec("prevent_symbol_def_implicit_clashes", "1a", "Check reserved definitions"),
+    PipelinePassSpec("detect_function_recursion", "1a", "Reject recursive calls", _LOWERING),
+    PipelinePassSpec("add_implicit_symbols", "1b", "Define implicit symbols"),
+    PipelinePassSpec("validate_fixed_geometry", "1b", "Check fixed geometry"),
+    PipelinePassSpec("apply_constant_overrides", "1b", "Apply -D overrides", condition="defines"),
+    PipelinePassSpec("validate_global_constant_initializers", "1b", "Check global initializers"),
+    PipelinePassSpec("resolve_all_constants", "1b", "Resolve constants", capture_stage="constants"),
+    PipelinePassSpec("resolve_ranges", "1b", "Resolve ranges", capture_stage="ranges"),
+    PipelinePassSpec("resolve_declared_shapes", "1b", "Resolve declared extents"),
+    PipelinePassSpec("infer_types", "1b", "Infer expression types", capture_stage="types"),
+    PipelinePassSpec("promote_types", "1b", "Insert promotions", capture_stage="promotions"),
+    PipelinePassSpec("validate_types", "1b", "Check types and shapes"),
+    PipelinePassSpec("canonicalize_types", "1b", "Attach canonical types"),
+    PipelinePassSpec("validate_static_selectors", "1b", "Check constant selectors"),
+    PipelinePassSpec("validate_constant_assignments", "1b", "Check constant assignments"),
+    PipelinePassSpec("validate_lattice_consistency", "1b", "Check lattice declarations"),
+    PipelinePassSpec("validate_node_classes", "1b", "Check node-class declarations"),
+    PipelinePassSpec("initial_validation_geometry", "1b", "Check geometry declarations"),
+    PipelinePassSpec("check_stage1", "G1", "Check frontend invariants"),
+    PipelinePassSpec("validate_midware_input", "2a", "Check lowering inputs"),
+    PipelinePassSpec("fold_constants", "2a", "Fold constants", capture_stage="constant_folding"),
+    PipelinePassSpec("validate_division_by_zero", "2a", "Check constant divisors"),
+    PipelinePassSpec("lower_local_constants", "2a", "Lower local constants"),
+    PipelinePassSpec("resolve_geometry", "2c", "Resolve the viewer map", _ANALYSIS, "require_geometry"),
+    PipelinePassSpec("extract_stencils", "2c", "Extract viewer stencils", _ANALYSIS, "require_stencils"),
+    PipelinePassSpec("validate_streaming_intrinsic_args", "2b", "Check streaming arguments", _LOWERING),
+    PipelinePassSpec("sequence_draws", "2b", "Sequence random draws", _LOWERING),
+    PipelinePassSpec("inline_functions", "2b", "Inline user functions", _LOWERING,
+                     capture_stage="function_inlining"),
+    PipelinePassSpec("fold_constants_after_inlining", "2b", "Fold newly exposed constants", _LOWERING,
+                     capture_stage="constant_folding_after_inlining"),
+    PipelinePassSpec("validate_division_by_zero_after_inlining", "2b", "Check exposed divisors", _LOWERING),
+    PipelinePassSpec("hoist_intrinsic_args", "2b", "Bind intrinsic arguments", _LOWERING,
+                     capture_stage="intrinsic_arg_hoisting"),
+    PipelinePassSpec("collinearity_rewrite", "2b", "Rewrite collinear lattice operations", _LOWERING,
+                     "enable_collinearity_rewrite", "collinearity_rewrite"),
+    PipelinePassSpec("scalar_block_cse", "2b", "Reuse scalar subexpressions", _LOWERING,
+                     "enable_scalar_cse", "scalar_block_cse"),
+    PipelinePassSpec("slice_df_expansion", "2b", "Expand eligible DF stores", _LOWERING,
+                     "enable_slice_simplify", "slice_df_expansion"),
+    PipelinePassSpec("extract_stencils", "2c", "Extract stencil accesses", _LOWERING, "require_stencils"),
+    PipelinePassSpec("validate_initializer_coverage", "2c", "Check initializer coverage", _LOWERING,
+                     "require_stencils"),
+    PipelinePassSpec("warn_writeonly_dynamics", "2c", "Report write-only dynamics", _LOWERING,
+                     "require_stencils"),
+    PipelinePassSpec("warn_unused_lattices", "2c", "Report unused lattices", _LOWERING, "require_stencils"),
+    PipelinePassSpec("resolve_geometry", "2c", "Resolve the class map", _LOWERING, "resolved_geometry"),
+    PipelinePassSpec("validate_boundary_access", "2c", "Check wall access", _LOWERING, "resolved_geometry"),
+    PipelinePassSpec("validate_write_destinations", "2c", "Check write destinations", _LOWERING,
+                     "resolved_geometry"),
+    PipelinePassSpec("validate_df_coverage", "2c", "Check DF coverage", _LOWERING, "resolved_geometry"),
+    PipelinePassSpec("geometry_lint", "2c", "Report geometry warnings", _LOWERING, "resolved_geometry_lint"),
+    PipelinePassSpec("check_stage2", "G2", "Check midware invariants", condition="stage2_gate"),
+)
+
+STAGE25_PASS_SPECS: tuple[PipelinePassSpec, ...] = (
+    PipelinePassSpec("desugar_local_array_slices", "2.5", "Desugar local array reads", _CODEGEN),
+    PipelinePassSpec("lift_matmul_args", "2.5", "Bind matrix-vector arguments", _CODEGEN),
+    PipelinePassSpec("lift_sum_args", "2.5", "Bind inline sum arguments", _CODEGEN),
+    PipelinePassSpec("expand_literal_slice_stores", "2.5", "Expand literal slice stores", _CODEGEN),
+    PipelinePassSpec("canonicalize_types", "2.5", "Refresh canonical types", _CODEGEN,
+                     capture_stage="c_lowering"),
+    PipelinePassSpec("check_c_lowering", "G2.5", "Check C-family lowering", _CODEGEN),
+    PipelinePassSpec("check_stage2", "G2.5", "Recheck the prepared AST", _CODEGEN),
+)
+
+# Unlike the per-pass captures, this snapshot is taken at a stage boundary.
+MIDWARE_CAPTURE_STAGE = "midware"
+
+
+def pipeline_pass_specs_for(
+        profile: PipelineProfile,
+        options: PipelineOptions | None = None,
+        *,
+        include_deferred: bool = False) -> tuple[PipelinePassSpec, ...]:
+    """Return compile_source's trace, or include the CLI's deferred suffix.
+
+    For normal CLI codegen with stencils and deferred geometry, the
+    suffix runs after the output-mode and storage-layout checks. It is
+    not part of CompilationResult.pass_names.
+    """
+    if options is None:
+        options = PipelineOptions()
+    deferred = (profile is PipelineProfile.CODEGEN and options.require_stencils
+                and not options.require_geometry)
+    resolved_geometry = options.require_stencils and (
+        options.require_geometry or (include_deferred and deferred))
+    enabled = {
+        "defines": bool(options.defines),
+        "enable_collinearity_rewrite": options.enable_collinearity_rewrite,
+        "enable_scalar_cse": options.enable_scalar_cse,
+        "enable_slice_simplify": options.enable_slice_simplify,
+        "require_stencils": options.require_stencils,
+        "require_geometry": options.require_geometry,
+        "resolved_geometry": resolved_geometry,
+        "resolved_geometry_lint": resolved_geometry and options.geometry_lint,
+        "stage2_gate": not deferred or include_deferred,
+    }
+    return tuple(spec for spec in PIPELINE_PASS_SPECS
+                 if profile in spec.profiles and (spec.condition is None or enabled[spec.condition]))
 
 
 @dataclass
@@ -296,6 +427,7 @@ def compile_source(
 
     gelb.utils.config.GELB_SRC_RAW = src_raw
     pass_names: list[str] = []
+    specs = pipeline_pass_specs_for(profile, options)
     warnings: list[tuple[str, str, int | None]] = []
 
     from gelb.frontend.stage1_frontend import (
@@ -337,11 +469,14 @@ def compile_source(
     from gelb.midware.inline_functions import inline_functions
 
     def record(name: str) -> None:
+        index = len(pass_names)
+        spec = specs[index] if index < len(specs) else None
+        if spec is None or spec.name != name:
+            expected = spec.name if spec is not None else "end of pipeline"
+            raise RuntimeError(f"Pipeline registry expected {expected}, recorded {name}")
         pass_names.append(name)
-
-    def capture(ast, stage_name: str) -> None:
-        if options.capture_ast is not None:
-            options.capture_ast(ast, stage_name)
+        if spec.capture_stage is not None and options.capture_ast is not None:
+            options.capture_ast(ast, spec.capture_stage)
 
     def emit_warning(msg: str, hint: str, source_line: int | None) -> None:
         warnings.append((msg, hint, source_line))
@@ -364,7 +499,6 @@ def compile_source(
 
     ast = get_ast("gelb_program", src_raw)
     record("parse")
-    capture(ast, "parsing")
 
     validate_ast_root_is_program(ast)
     record("validate_ast_root")
@@ -380,7 +514,6 @@ def compile_source(
 
     ast = build_symbols_tables(ast)
     record("build_symbols_tables")
-    capture(ast, "symbols")
 
     prevent_clashes_of_symbol_defs_with_implicits(ast)
     record("prevent_symbol_def_implicit_clashes")
@@ -407,22 +540,18 @@ def compile_source(
 
     ast = resolve_all_constants(ast)
     record("resolve_all_constants")
-    capture(ast, "constants")
 
     ast = resolve_ranges(ast)
     record("resolve_ranges")
-    capture(ast, "ranges")
 
     ast = resolve_declared_shapes(ast)
     record("resolve_declared_shapes")
 
     ast = infer_types(ast)
     record("infer_types")
-    capture(ast, "types")
 
     ast = promote_types(ast)
     record("promote_types")
-    capture(ast, "promotions")
 
     ast = validate_types(ast)
     record("validate_types")
@@ -454,7 +583,6 @@ def compile_source(
 
     ast = fold_constants(ast)
     record("fold_constants")
-    capture(ast, "constant_folding")
 
     ast = validate_division_by_zero(ast)
     record("validate_division_by_zero")
@@ -478,7 +606,6 @@ def compile_source(
 
         ast = inline_functions(ast)
         record("inline_functions")
-        capture(ast, "function_inlining")
 
         # A call whose arguments are constants is a constant expression,
         # like an intrinsic of constants (user manual, Numerical
@@ -486,7 +613,6 @@ def compile_source(
         # and checked as the rest was, before any pass that could move it.
         ast = fold_constants(ast, after_inlining=True)
         record("fold_constants_after_inlining")
-        capture(ast, "constant_folding_after_inlining")
 
         ast = validate_division_by_zero(ast)
         record("validate_division_by_zero_after_inlining")
@@ -494,29 +620,26 @@ def compile_source(
         from gelb.midware.IntrinsicArgHoisting import hoist_intrinsic_args
         hoist_intrinsic_args(ast)
         record("hoist_intrinsic_args")
-        capture(ast, "intrinsic_arg_hoisting")
 
         if options.enable_collinearity_rewrite:
             from gelb.midware.CollinearityRewriteVisitor import (
                 collinearity_rewrite)
             ast = collinearity_rewrite(ast)
             record("collinearity_rewrite")
-            capture(ast, "collinearity_rewrite")
 
         if options.enable_scalar_cse:
             from gelb.midware.ScalarBlockCSEVisitor import cse_scalar_blocks
             ast = cse_scalar_blocks(ast)
             record("scalar_block_cse")
-            capture(ast, "scalar_block_cse")
 
         if options.enable_slice_simplify:
             from gelb.midware.SliceDFExpansionVisitor import expand_slice_dfs
             ast = expand_slice_dfs(ast)
             record("slice_df_expansion")
-            capture(ast, "slice_df_expansion")
 
         # The tree as the backends receive it (gelbc --ast-stage midware).
-        capture(ast, "midware")
+        if options.capture_ast is not None:
+            options.capture_ast(ast, MIDWARE_CAPTURE_STAGE)
 
     stencil_result = None
     geometry = None
@@ -569,6 +692,9 @@ def compile_source(
             and not options.require_geometry):
         invariant(check_stage2, ast)
         record("check_stage2")
+
+    if len(pass_names) != len(specs):
+        raise RuntimeError(f"Pipeline ended before {specs[len(pass_names)].name}")
 
     return CompilationResult(
         ast=ast,
