@@ -947,3 +947,206 @@ def test_array_casts_preserve_opaque_operands(function):
     assert visitor._subst_for_direction(opaque, 3, 9) is opaque
     assert opaque.arguments[0].name == 'W'
     assert not opaque.arguments[0].canonical_type.is_scalar
+
+
+def _slice_regression_source(body, *, extra_function='',
+                             singleton_dtype=None, singleton_initial='real(x)'):
+    from gelb.tests.test_utils import minimal_gelb_program_2d
+
+    matrix = '{' + ','.join(
+        '{' + ','.join('1.0' if row == col else '0.0' for col in range(9)) + '}'
+        for row in range(9)
+    ) + '}'
+    init = 'f.out[x, y | :] = W;'
+    lattice = 'lattice f(2, 9, real, {N, N}, {true, true});'
+    if singleton_dtype:
+        lattice += f' lattice g(2, 1, {singleton_dtype}, {{N, N}}, {{true, true}});'
+        init += f' g.out[x, y | 0] = {singleton_initial};'
+        body += ' g.out[x, y | 0] = g.in[x, y | 0];'
+    return minimal_gelb_program_2d(
+        global_constants_content=(
+            'const int N = 16; const array[real, 9] W = {1.,2.,3.,4.,5.,6.,7.,8.,9.}; '
+            f'const array[real, {{9, 9}}] M = {matrix}; '
+            'const array[int, 9] EX = {0,1,0,-1,0,1,-1,-1,1}; '
+            'const array[int, 9] EY = {0,0,1,0,-1,1,1,-1,-1};'
+        ),
+        initializer_content=init,
+        dynamic_content=body,
+    ).replace('lattice f(2, 9, int, {N, N}, {false, false});', lattice).replace(
+        '(int val)', '(real val)',
+    ) + extra_function
+
+
+@pytest.mark.parametrize('body,whole', [
+    ('array[real, 9] r; r = matmul(M, a);', {'r'}),
+    ('array[real, 9] r; r = matmul(M, a) + W;', {'r'}),
+    ('array[real, 9] b = W * real(x); array[real, 9] r = b; r = matmul(M, a);', {'b', 'r'}),
+    ('array[real, 9] r; r = upstream_dfs(f, x, y, {EX, EY});', {'r'}),
+    ('array[real, 9] r; r = bounce_back_dfs(f, x, y, {EX, EY});', {'r'}),
+    ('array[real, 9] r = a; r[0] = 42.0;', {'r'}),
+    ('array[real, 9] r = a; r[1:2] = a[3:4];', {'r'}),
+    ('array[real, 9] q = W * real(x); array[real, 9] r = a; r[2] = r[2] * 3.0 + q[1];', {'r', 'q'}),
+])
+def test_unexpanded_stores_keep_targets_and_dependencies_whole(body, whole):
+    source = _slice_regression_source(
+        'array[real, 9] a = f.in[x,y|:]; ' + body + ' f.out[x,y|:] = r;',
+    )
+    nodes = list(_slice_nodes(source))
+    declarations = {node.name.name: node for node in nodes if isinstance(node, VariableDeclarationStmt_N)}
+    assert whole <= declarations.keys()
+    for name in whole:
+        assert declarations[name].data_type.shape.value == 9
+        assert f'{name}_0' not in declarations
+
+
+def test_inlined_matmul_output_remains_whole():
+    source = _slice_regression_source(
+        'array[real, 9] a = f.in[x,y|:]; array[real, 9] r = Transform(a); f.out[x,y|:] = r;',
+        extra_function='function Transform(array[real, 9] v) -> (array[real, 9] outv) { outv = matmul(M, v); }',
+    )
+    names = {node.name.name for node in _slice_nodes(source) if isinstance(node, VariableDeclarationStmt_N)}
+    assert any(name.startswith('__Transform_') and name.endswith('_outv') for name in names)
+
+
+@pytest.mark.parametrize('read,element,local,dtype', [
+    ('g.in[x,y|:]', 'q[8]', '', 'real'),
+    ('g.in[x,y|:]', 'q[8:8]', '', 'real'),
+    ('a1', 'q[8]', 'array[real, 1] a1 = g.in[x,y|:]; ', 'real'),
+    ('g.in[x,y|:]', 'q[8]', '', 'real32'),
+    ('f.in[x,y|3:3]', 'q[8]', '', 'real'),
+])
+def test_singleton_coercion_scalarizes_element_without_losing_width(read, element, local, dtype):
+    body = ('array[real, 9] q = W * real(x); ' + local
+            + f'f.out[x,y|:] = {{{read} + {element}, 1., 2., 3., 4., 5., 6., 7., 8.}};')
+    nodes = list(_slice_nodes(_slice_regression_source(body, singleton_dtype=dtype)))
+    assert any(isinstance(n, Identifier_N) and n.name == 'q_8' for n in nodes)
+    assert not any(isinstance(n, Identifier_N) and n.name == 'q' for n in nodes)
+    if local:
+        [selection] = [n for n in nodes if isinstance(n, RectSelOfArrayElems_N) and n.array_name.name == 'a1']
+        assert selection.element_ranges[0].low.value == selection.element_ranges[0].high.value == 0
+        assert selection.canonical_type.is_scalar
+        assert selection.array_name.symbol_tag == 'variable declaration'
+        assert not hasattr(selection.array_name, 'inferred_type')
+    elif read.startswith('g'):
+        reads = [n for n in nodes if isinstance(n, RectSelOfLatticeInDFs_N) and n.lattice_name.name == 'g']
+        assert reads and all(n.canonical_type.is_scalar for n in reads)
+        assert all(n.element_ranges[-1].low.value == n.element_ranges[-1].high.value == 0 for n in reads)
+        if dtype == 'real32':
+            assert any(
+                isinstance(n, TypePromotionNode_N) and n.expr in reads
+                and n.expr.canonical_type.dtype == 'real32' and n.canonical_type.dtype == 'real'
+                for n in nodes
+            )
+
+
+def _expanded_f_store_rhs(source, direction):
+    [store] = [
+        node for node in _slice_nodes(source)
+        if isinstance(node, LatticeOutSelectionAssignmentStmt_N)
+        and node.lhs.lattice_name.name == 'f'
+        and node.lhs.element_ranges[-1].low.value == node.lhs.element_ranges[-1].high.value == direction
+    ]
+    return store.rhs
+
+
+@pytest.mark.parametrize('read', ['a1', 'g.in[x,y|:]'])
+def test_singleton_coercion_uses_own_index_at_nonzero_direction(read):
+    local = 'array[real, 1] a1 = g.in[x,y|:]; ' if read == 'a1' else ''
+    source = _slice_regression_source(
+        'array[real, 9] q = W * real(x); ' + local
+        + f'f.out[x,y|:] = {{1., {read} + q[1], 2., 3., 4., 5., 6., 7., 8.}};',
+        singleton_dtype='real',
+    )
+    rhs = _expanded_f_store_rhs(source, 1)
+    assert isinstance(rhs, TypePromotionNode_N)
+    addition = rhs.expr
+    assert isinstance(addition, Add_N)
+    assert addition.canonical_type.is_scalar
+    assert isinstance(addition.right, Identifier_N)
+    assert addition.right.name == 'q_1'
+    selection = addition.left
+    if read == 'a1':
+        assert isinstance(selection, RectSelOfArrayElems_N)
+        assert selection.array_name.name == 'a1'
+    else:
+        assert isinstance(selection, RectSelOfLatticeInDFs_N)
+        assert selection.lattice_name.name == 'g'
+    assert selection.canonical_type.is_scalar
+    bounds = selection.element_ranges[-1]
+    assert bounds.low.value == bounds.high.value == 0
+
+
+def test_singleton_coercion_retains_real32_sum_before_widening():
+    source = _slice_regression_source(
+        'array[real32, 9] q = real32(W) * real32(x); '
+        'f.out[x,y|:] = {g.in[x,y|:] + q[8], 1., 2., 3., 4., 5., 6., 7., 8.};',
+        singleton_dtype='real32', singleton_initial='real32(x)',
+    )
+    rhs = _expanded_f_store_rhs(source, 0)
+    assert isinstance(rhs, TypePromotionNode_N)
+    assert rhs.canonical_type.is_scalar and rhs.canonical_type.dtype == 'real'
+    singleton = rhs.expr
+    assert isinstance(singleton, TypePromotionNode_N)
+    assert singleton.canonical_type.is_scalar and singleton.canonical_type.dtype == 'real32'
+    addition = singleton.expr
+    assert isinstance(addition, Add_N)
+    assert addition.canonical_type.is_scalar and addition.canonical_type.dtype == 'real32'
+    assert isinstance(addition.left, RectSelOfLatticeInDFs_N)
+    assert isinstance(addition.right, Identifier_N) and addition.right.name == 'q_8'
+    assert addition.left.canonical_type.dtype == addition.right.canonical_type.dtype == 'real32'
+
+
+def test_singleton_coercion_preserves_negative_zero_operand():
+    import math
+
+    source = _slice_regression_source(
+        'f.out[x,y|:] = {g.in[x,y|:] * (-0.0), 1., 2., 3., 4., 5., 6., 7., 8.};',
+        singleton_dtype='real', singleton_initial='-0.0',
+    )
+    rhs = _expanded_f_store_rhs(source, 0)
+    assert isinstance(rhs, TypePromotionNode_N)
+    assert isinstance(rhs.expr, Mul_N)
+    operand = rhs.expr.right
+    assert isinstance(operand, RealLiteral_N)
+    assert operand.value == 0.0 and math.copysign(1, operand.value) < 0
+
+
+@pytest.mark.parametrize('dims,source_slice,expression,axis,start', [
+    ((2, 9), 'm[1, :]', '{} * 2.0', 1, 0),
+    ((9, 2), 'm[:, 1]', '{} * 2.0', 0, 0),
+    ((2, 10), 'm[1, 1:9]', '{} * 2.0', 1, 1),
+    ((2, 9), 'm[1, :]', '{} + q', 1, 0),
+    ((2, 9), 'm[1, :]', 'real32({}) * real32(2.0)', 1, 0),
+    ((2, 1, 9), 'm[1, 0, :]', '{} * 2.0', 2, 0),
+    ((2, 9), 'm[1, :]', 'array[real, 9] r = {} * 2.0; f.out[x,y|:] = r', 1, 0),
+])
+def test_multidimensional_slice_arithmetic_selects_each_element(dims, source_slice, expression, axis, start):
+    shape = '{' + ','.join(map(str, dims)) + '}'
+    initialization = 'm[1, 0, :] = W;' if len(dims) == 3 else 'm = 3.0;'
+    rhs = expression.format(source_slice)
+    store = rhs if rhs.startswith('array') else 'f.out[x,y|:] = ' + rhs
+    source = _slice_regression_source(
+        f'array[real, {shape}] m; {initialization} array[real, 9] q = W * real(x); {store};',
+    )
+    selections = [
+        n for n in _slice_nodes(source)
+        if isinstance(n, RectSelOfArrayElems_N) and n.array_name.name == 'm' and n.canonical_type.is_scalar
+    ]
+    assert len(selections) == 9
+    assert {node.element_ranges[axis].low.value for node in selections} == set(range(start, start + 9))
+    for node in selections:
+        assert all(r.low.value == r.high.value for r in node.element_ranges)
+
+
+def test_multidimensional_reduction_keeps_both_slice_axes():
+    source = _slice_regression_source(
+        'array[real, {2, 9}] m; m = 3.0; f.out[x,y|:] = W * sum(m[:, :]);',
+    )
+    reductions = [n for n in _slice_nodes(source) if isinstance(n, IntrinsicFunctionCall_N)
+                  and n.function_name == 'sum']
+    assert reductions
+    for reduction in reductions:
+        selection = reduction.arguments[0]
+        assert isinstance(selection, RectSelOfArrayElems_N)
+        assert selection.canonical_type.dims == (2, 9)
+        assert [(r.low.value, r.high.value) for r in selection.element_ranges] == [(0, 1), (0, 8)]

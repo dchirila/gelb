@@ -500,3 +500,116 @@ def test_reductions_keep_array_expression_operands(tmp_path, monkeypatch, body, 
         pytest.skip('gfortran is required')
     test_slice_scalarization_values(tmp_path, monkeypatch, 'cpu_fortran_serial', None,
                                     'reduction-expression', body, expected, 'all')
+
+
+def _run_slice_repair_modes(tmp_path, monkeypatch, backend, layout, source, expected):
+    from gelb.backends.highway.common import _detect_avx512_available
+    from gelb.tests.integration.test_tutorial_regressions import run_source
+
+    if layout == 'cbt' and not _detect_avx512_available():
+        pytest.skip('the cbt layout needs AVX-512')
+    flags = f'--storage-layout {layout}' if layout else ''
+    values = []
+    for mode, extra in [('default', ''), ('plain', ' --no-slice-simplify --no-scalar-cse')]:
+        monkeypatch.setenv('GELBC_EXTRA', flags + extra)
+        directory = tmp_path / mode
+        directory.mkdir()
+        fields = run_source(directory, backend, source)
+        actual = np.stack([fields[f'v{i}'] for i in range(9)])
+        target = np.broadcast_to(expected, actual[:, -1].shape)
+        assert actual[:, -1].tobytes() == target.tobytes()
+        values.append(actual)
+    assert values[0].tobytes() == values[1].tobytes()
+
+
+def _with_matmul_matrix(source):
+    matrix = '{' + ','.join(
+        '{' + ','.join('1.' if row == col else '0.' for col in range(9)) + '}'
+        for row in range(9)
+    ) + '}'
+    return source.replace('global_constants {', f'global_constants {{ const array[real, {{9, 9}}] M = {matrix};')
+
+
+@pytest.mark.parametrize('backend,layout', _SLICE_CONFIGS)
+@pytest.mark.parametrize('case', ['reassigned', 'chain', 'function', 'bounce'])
+def test_whole_array_reassignment_values(tmp_path, monkeypatch, backend, layout, case):
+    w = np.arange(1, 10, dtype=float)[:, None, None]
+    x = np.arange(8, dtype=float)[None, None, :]
+    body = 'array[real, 9] a = f.in[x,y|:]; '
+    if case == 'reassigned':
+        body += 'array[real, 9] r; r = matmul(M, a); f.out[x,y|:] = r;'
+        expected = w + x
+    elif case == 'chain':
+        body += 'array[real, 9] b = W * real(x); array[real, 9] r = b; r = matmul(M, a); f.out[x,y|:] = r + b;'
+        expected = w + x + w * x
+    elif case == 'function':
+        body += 'array[real, 9] r = Transform(a); f.out[x,y|:] = r;'
+        expected = w + x
+    else:
+        body += 'array[real, 9] r; r = bounce_back_dfs(f,x,y,{EX,EY}); f.out[x,y|:] = r;'
+        offsets = np.array([0, 1, 0, -1, 0, 1, -1, -1, 1])[:, None, None]
+        expected = w[[0, 3, 4, 1, 2, 7, 8, 5, 6]] + (x + offsets) % 8
+    source = _with_matmul_matrix(_slice_program(body))
+    if case == 'function':
+        source += 'function Transform(array[real, 9] v) -> (array[real, 9] outv) { outv = matmul(M, v); }'
+    _run_slice_repair_modes(tmp_path, monkeypatch, backend, layout, source, expected)
+
+
+@pytest.mark.parametrize('backend,layout', _SLICE_CONFIGS)
+@pytest.mark.parametrize('case', [
+    'lattice', 'array-slice', 'array-name', 'array-name-offset', 'mixed-width', 'negative-zero',
+])
+def test_singleton_slice_coercion_values(tmp_path, monkeypatch, backend, layout, case):
+    dtype = 'real32' if case == 'mixed-width' else 'real'
+    use_local = case in ('array-name', 'array-name-offset')
+    read = 'a1' if use_local else 'g.in[x,y|:]'
+    element = 'q[8:8]' if case == 'array-slice' else 'q[8]'
+    zero = case == 'negative-zero'
+    qfactor = '-0.0' if zero else 'real(x) * 0.125'
+    local = 'array[real, 1] a1 = g.in[x,y|:]; ' if use_local else ''
+    entries = (f'{read} + {element}, 1.' if case != 'array-name-offset' else '1., a1 + q[1]')
+    body = (f'array[real, 9] q = W * ({qfactor}); {local}'
+            f'f.out[x,y|:] = {{{entries}, 2., 3., 4., 5., 6., 7., 8.}}; '
+            'g.out[x,y|0] = g.in[x,y|0];')
+    initial = '-0.0' if zero else f'{dtype}(1.25) + {dtype}(x) * {dtype}(0.125)'
+    source = _slice_program(body).replace(
+        'lattice f(2,9,real,{8,4},{true,true});',
+        f'lattice f(2,9,real,{{8,4}},{{true,true}}); lattice g(2,1,{dtype},{{8,4}},{{true,true}});',
+    ).replace('f.out[x,y|:] = real(x) + W;', f'f.out[x,y|:] = real(x) + W; g.out[x,y|0] = {initial};')
+    expected = np.broadcast_to(np.arange(9, dtype=float)[:, None, None], (9, 4, 8)).copy()
+    if case == 'array-name-offset':
+        expected[0] = 1.0
+        expected[1] = 1.25 + 0.375 * np.arange(8)
+    else:
+        expected[0] = -0.0 if zero else 1.25 + 1.25 * np.arange(8)
+    _run_slice_repair_modes(tmp_path, monkeypatch, backend, layout, source, expected)
+
+
+@pytest.mark.parametrize('case,body', [
+    ('row', 'array[real, {2, 9}] m; m = 3.0; f.out[x,y|:] = m[1, :] * 2.0;'),
+    ('column', 'array[real, {9, 2}] m; m = 3.0; f.out[x,y|:] = m[:, 1] * 2.0;'),
+    ('partial', 'array[real, {2, 10}] m; m = 3.0; f.out[x,y|:] = m[1, 1:9] * 2.0;'),
+    ('declaration', 'array[real, {2, 9}] m; m = 3.0; array[real, 9] r = m[1, :] * 2.0; f.out[x,y|:] = r;'),
+    ('narrow-cast', 'array[real, {2, 9}] m; m = 3.0; f.out[x,y|:] = real32(m[1, :]) * real32(2.0);'),
+    ('sum', 'array[real, {2, 9}] m; m = 3.0; array[real, 9] q = W * real(x); f.out[x,y|:] = m[1, :] + q;'),
+    ('rank3', 'array[real, {2, 1, 9}] u3; u3[1, 0, :] = W; f.out[x,y|:] = u3[1, 0, :] * 2.0;'),
+    ('upstream', 'array[real, 9] r; r = upstream_dfs(f,x,y,{EX,EY}); f.out[x,y|:] = r;'),
+    ('element-store', 'array[real, 9] r = f.in[x,y|:]; r[0] = 42.0; f.out[x,y|:] = r;'),
+])
+@requires_compiler
+def test_fortran_store_and_multidimensional_slice_values(tmp_path, monkeypatch, case, body):
+    w = np.arange(1, 10, dtype=float)[:, None, None]
+    x = np.arange(8, dtype=float)[None, None, :]
+    if case == 'sum':
+        expected = 3.0 + w * x
+    elif case == 'rank3':
+        expected = 2.0 * w
+    elif case == 'upstream':
+        offsets = np.array([0, 1, 0, -1, 0, 1, -1, -1, 1])[:, None, None]
+        expected = (x - offsets) % 8 + w
+    elif case == 'element-store':
+        expected = w + x
+        expected[0] = 42.0
+    else:
+        expected = np.full((9, 4, 8), 6.0)
+    _run_slice_repair_modes(tmp_path, monkeypatch, 'cpu_fortran_serial', None, _slice_program(body), expected)
