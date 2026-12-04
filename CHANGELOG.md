@@ -78,6 +78,14 @@ versions follow upstream end of life and can change in any release.
 
 ### Fixed
 
+- Keep local arrays whole when they receive `matmul` or streaming results,
+  including assignments to a function output. Keep arrays available for
+  element and slice stores on backends that support those stores.
+
+- Preserve scalar types and element widths when expanding singleton
+  expressions in lattice slice stores. Fortran can also expand arithmetic
+  on local array slices that have exactly one sliced axis.
+
 - Accept a final `//` comment without a newline and report comment-only
   files as empty. Diagnostics for expressions and literals mark their full
   source spans.
