@@ -474,7 +474,8 @@ class SliceDFExpansionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         """
         if isinstance(node, TypePromotionNode_N) and node.is_singleton_coercion():
             # This value has its own sole element, independent of the
-            # direction of the surrounding slice store.
+            # direction of the surrounding slice store. Keep the cast.
+            node.expr = self._subst_for_direction(node.expr, 0, 1)
             return node
         if isinstance(node, BroadcastNode_N):
             return self._subst_for_direction(node.scalar_expr, i, q)
@@ -530,7 +531,10 @@ class SliceDFExpansionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
             new_id.symbol_tag = "variable declaration"
             return new_id
         # Local array we did NOT expand: emit indexed access.
-        if name in self._scope.unexpanded_arrays:
+        canonical_type = node.canonical_type
+        if name in self._scope.unexpanded_arrays or (
+                canonical_type is not None and len(canonical_type.dims) == 1
+                and i < canonical_type.dims[0]):
             arr_id = Identifier_N(cr, name)
             arr_id.symbol_tag = getattr(node, 'symbol_tag', None)
             sel = RectSelOfArrayElems_N(
@@ -554,6 +558,9 @@ class SliceDFExpansionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
             isinstance(df_range.high, IntLiteral_N) and
             df_range.low.value != df_range.high.value))
         if not is_slice:
+            if isinstance(getattr(node, 'inferred_type', None), ArrayDataType_N) \
+                    and not node.canonical_type.is_scalar:
+                node.inferred_type = _scalar_dtype_for(node.inferred_type)
             return node
         cr = node.code_range
         # Element i of the slice ``lo:hi`` is DF lo + i.
@@ -574,7 +581,24 @@ class SliceDFExpansionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         identifiers, and other array selections narrow to rank zero.
         """
         name = _name_of(node.array_name)
-        if len(node.element_ranges) != 1:
+        if len(node.element_ranges) >= 2:
+            slice_axes = []
+            for axis, r in enumerate(node.element_ranges):
+                if r.low is None and r.high is None:
+                    slice_axes.append((axis, i))
+                elif isinstance(r.low, IntLiteral_N) and isinstance(r.high, IntLiteral_N):
+                    if r.low.value != r.high.value:
+                        slice_axes.append((axis, r.low.value + i))
+                else:
+                    return node
+            if len(slice_axes) == 1:
+                axis, idx = slice_axes[0]
+                cr = node.code_range
+                node.element_ranges[axis] = Range_N(cr, IntLiteral_N(cr, idx), IntLiteral_N(cr, idx))
+                if isinstance(getattr(node, 'inferred_type', None), ArrayDataType_N):
+                    node.inferred_type = _scalar_dtype_for(node.inferred_type)
+            return node
+        if not node.element_ranges:
             return node
         r = node.element_ranges[0]
         if r.low is None and r.high is None:
@@ -765,7 +789,7 @@ def _scan_forced_whole(stmts, block=None) -> set:
                         and not _contains_known_array_intrinsic(stmt.rhs):
                     will_expand = True
                 else:
-                    sources_to_scan.append(stmt.rhs)
+                    sources_to_scan.extend((stmt.lhs, stmt.rhs))
             elif isinstance(stmt, LatticeOutSelectionAssignmentStmt_N):
                 if isinstance(stmt.lhs, RectSelOfLatticeOutDFs_N):
                     df_range = stmt.lhs.element_ranges[-1]
@@ -784,12 +808,9 @@ def _scan_forced_whole(stmts, block=None) -> set:
                 if not will_expand:
                     sources_to_scan.append(stmt.rhs)
             else:
-                # Any other stmt type -- scan whatever RHS-shaped
-                # attribute it has.
-                rhs = getattr(stmt, 'rhs', None) \
-                    or getattr(stmt, 'initial_value', None)
-                if rhs is not None:
-                    sources_to_scan.append(rhs)
+                # This statement stays whole, including any store targets.
+                sources_to_scan.extend(getattr(stmt, attr, None)
+                                       for attr in ('lhs', 'targets', 'rhs', 'initial_value'))
             rhs = getattr(stmt, 'rhs', None) or getattr(stmt, 'initial_value', None)
             new_forced.update(_reduction_array_refs(rhs, qarr_names))
             if not will_expand:
