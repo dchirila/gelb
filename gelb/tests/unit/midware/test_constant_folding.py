@@ -688,3 +688,115 @@ def test_fold_boolean_array_and_index(expression, shape, expected, index, value)
 
     assert values(array.value) == expected
     assert values(elem.value) is value
+
+
+@pytest.mark.parametrize('kind,shape,expression,expected', [
+    ('bool', '3', 'bool({0, 1, 2})', [False, True, True]),
+    ('bool', '3', 'bool(IA)', [False, True, True]),
+    ('bool', '{2, 2}', 'bool(M)', [[False, False], [True, True]]),
+    ('int', '2', 'int(A)', [1, -2]),
+    ('int', '{2, 2}', 'int(MM)', [[1, -2], [3, -4]]),
+    ('int', '3', 'int(B)', [0, 1, 1]),
+    ('real', '3', 'real(B)', [0.0, 1.0, 1.0]),
+    ('real', '2', 'real(V32)', [0.10000000149011612, -0.0]),
+    ('real32', '2', 'real32(A)', [1.75, -2.25]),
+    ('real32', '2', 'real32({1.0e40, -1.0e40})', [float('inf'), -float('inf')]),
+    ('bool', '2', 'bool(INF)', [True, True]),
+    ('bool', '2', 'bool({sqrt(-1.0), -0.0})', [True, False]),
+    ('int8', '2', 'int8({300, -129})', [44, 127]),
+    ('real32', '2', 'real32({18014399583223809, 0})', [18014400656965632.0, 0.0]),
+    ('int', '2', 'int(A > 1.5)', [1, 0]),
+    ('bool', '3', 'bool(IA - 1)', [True, False, True]),
+    ('bool', '2', 'false && (int(A) == 1)', [False, False]),
+    ('bool', '2', 'true || bool(A)', [True, True]),
+    ('real', '2', 'real(int32({300, 1}))', [300.0, 1.0]),
+])
+def test_constant_array_cast_folds_with_declared_element_width(kind, shape, expression, expected):
+    import numpy as np
+
+    from gelb.compiler_pipeline import (
+        PipelineOptions, PipelineProfile, build_backend_context, compile_source,
+    )
+    from gelb.tests.test_utils import minimal_gelb_program_1d
+
+    source = minimal_gelb_program_1d(global_constants_content=f'''
+        const array[int, 3] IA = {{0, 1, 2}};
+        const array[bool, 3] B = {{false, true, true}};
+        const array[real, 2] A = {{1.75, -2.25}};
+        const array[real, {{2, 2}}] M = {{{{0.0, -0.0}}, {{0.5, 2.0}}}};
+        const array[real, {{2, 2}}] MM = {{{{1.75, -2.25}}, {{3.5, -4.5}}}};
+        const array[real32, 2] V32 = {{0.1, -0.0}};
+        const array[real32, 2] INF = {{real32(1.0e40), real32(-1.0e40)}};
+        const array[{kind}, {shape}] R = {expression};
+    ''')
+    result = compile_source(source, PipelineProfile.CODEGEN,
+                            PipelineOptions(require_stencils=True, require_geometry=True))
+    declaration = result.ast.global_constants.stmts[-1]
+    array = declaration.value
+    while isinstance(array, TypePromotionNode_N):
+        array = array.expr
+    array_type = Array2DLiteral_N if shape.startswith('{') else Array1DLiteral_N
+    assert isinstance(array, array_type)
+    assert array.canonical_type.dtype == kind
+
+    def values(node):
+        if isinstance(node, (Array1DLiteral_N, Array2DLiteral_N)):
+            return [values(item) for item in node.value.elements]
+        if isinstance(node, BoolLiteral_N):
+            return node.value == 'true'
+        assert isinstance(node, (IntLiteral_N, RealLiteral_N))
+        return node.value
+
+    wanted = np.asarray(expected)
+    const = build_backend_context(result).global_constants['R']
+    folded = const.matrix if array_type is Array2DLiteral_N else const.folded
+    for actual in (values(array), folded):
+        typed = np.asarray(actual, dtype=wanted.dtype)
+        assert typed.shape == wanted.shape
+        assert typed.tobytes() == wanted.tobytes()
+    assert (const.dtype, const.dims) == (kind, wanted.shape)
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('kind,expression,message', [
+    ('int8', 'int8({300.0, 1.0})', '300.0 is out of range for int8'),
+    ('int', 'int(real32({1.0e40, 1.0}))', 'cannot convert inf to int'),
+    ('int', 'int({sqrt(-1.0), 1.0})', 'cannot convert nan to int'),
+    ('int8', 'int8({{1.0, 2.0}, {300.0, 1.0}})', '300.0 is out of range for int8'),
+])
+def test_constant_array_cast_rejects_out_of_range_real_elements(profile, kind, expression, message):
+    from gelb.compiler_pipeline import PipelineProfile, compile_source
+    from gelb.tests.test_utils import minimal_gelb_program_1d
+    from gelb.utils.exceptions import GeLBExTypeError
+
+    shape = '{2, 2}' if '{{' in expression else '2'
+    declaration = f'const array[{kind}, {shape}] R = {expression};'
+    source = minimal_gelb_program_1d(global_constants_content=declaration)
+    with pytest.raises(GeLBExTypeError, match=message) as error:
+        compile_source(source, PipelineProfile[profile])
+    assert declaration in source.splitlines()[error.value.node.code_range.start_line - 1]
+
+
+def test_constant_array_cast_in_a_block_respects_literal_and_named_operands():
+    from gelb.compiler_pipeline import PipelineProfile, _walk_nodes, compile_source
+    from gelb.tests.test_utils import minimal_gelb_program_1d
+
+    source = minimal_gelb_program_1d(
+        global_constants_content='const array[int32, 5] E = {1, 2, 3, 4, 5};',
+        dynamic_content='''
+            const array[bool, 3] LB = bool({0, 1, 2});
+            array[real, 5] v = real(x);
+            array[real, 5] t_local = real(E) * v;
+            f.out[x | 0] = int(t_local[0]) + int(LB[1]);
+        ''',
+    )
+    result = compile_source(source, PipelineProfile.CODEGEN)
+    nodes = list(_walk_nodes(result.ast.dynamics))
+    literal = next(n.initial_value for n in nodes
+                   if isinstance(n, VariableDeclarationStmt_N) and n.name.name == 'LB')
+    assert isinstance(literal, Array1DLiteral_N)
+    assert [element.value for element in literal.value.elements] == ['false', 'true', 'true']
+    [cast] = [n for n in nodes if isinstance(n, IntrinsicFunctionCall_N)
+              and n.function_name == 'real' and n.canonical_type.dims == (5,)]
+    operand = cast.arguments[0]
+    assert isinstance(operand, Identifier_N) and operand.name == 'E'
