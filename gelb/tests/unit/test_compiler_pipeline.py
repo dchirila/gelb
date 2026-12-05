@@ -48,6 +48,7 @@ _CODEGEN_MIDWARE_SUFFIX = (
     # what inlining exposed is folded and checked as the rest was
     "fold_constants_after_inlining",
     "validate_division_by_zero_after_inlining",
+    "eliminate_dead_stores",
     "hoist_intrinsic_args",
     "extract_stencils",
     "validate_initializer_coverage",
@@ -118,12 +119,13 @@ def test_diagnostics_profile_runs_optimization_passes_by_default(tmp_path):
         "inline_functions",
         "fold_constants_after_inlining",
         "validate_division_by_zero_after_inlining",
+        "eliminate_dead_stores",
         "hoist_intrinsic_args",
         # The collinearity rewrite is off by default (user manual,
         # Numerical semantics: What the optimizer promises): it
         # re-associates and has no general error bound.
         *_OPTIMIZATION_PASSES[1:],
-        *_CODEGEN_MIDWARE_SUFFIX[6:],
+        *_CODEGEN_MIDWARE_SUFFIX[7:],
     )
 
 
