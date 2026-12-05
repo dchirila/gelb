@@ -188,7 +188,7 @@ class SliceDFExpansionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         # would leave dangling references in the unexpanded stmts.
         self._cse_counter = 0
         self._block = block
-        forced_whole = _scan_forced_whole(block.stmts.elements, block)
+        forced_whole = _scan_forced_whole(block.stmts.elements, block, self.lattice_info)
         self._scope = _BlockScope(forced_whole=forced_whole)
         new_elements = []
         for stmt in block.stmts.elements:
@@ -321,30 +321,10 @@ class SliceDFExpansionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
 
     def _maybe_expand_lattice_out(
             self, stmt: LatticeOutSelectionAssignmentStmt_N):
-        if not isinstance(stmt.lhs, RectSelOfLatticeOutDFs_N):
+        bounds = _expandable_lattice_out_range(stmt, self.lattice_info)
+        if bounds is None:
             return None
-        df_range = stmt.lhs.element_ranges[-1]
-        df_lo, df_hi = self._resolve_df_range(stmt.lhs, df_range)
-        if df_lo is None or df_hi is None:
-            return None
-        if df_lo == df_hi:
-            return None  # already single-direction
-        if (df_hi - df_lo + 1) < _Q_GATE:
-            return None
-        # Opaque-only RHS (e.g. ``f.out[x,y|:] = bounce_back_dfs(...)``):
-        # let the backend's existing per-DF loop handle it -- expanding
-        # would produce Q identical scalar statements with array-typed
-        # RHSs the backend cannot lower at scalar context.
-        if _is_opaque_only(stmt.rhs):
-            return None
-        # RHS contains a Q-element-array intrinsic anywhere (e.g. the
-        # MovingLid pattern ``bounce_back_dfs(...) + 6*W*EX*0.1``) -- the
-        # backend has special handling for these in its slice-DF unroll
-        # path.  Skip.
-        if _contains_known_array_intrinsic(stmt.rhs):
-            return None
-        # The slice df range covers [df_lo, df_hi].  Build Q new
-        # single-DF statements (plus optional CSE temps).
+        df_lo, df_hi = bounds
         cr = stmt.code_range
         q = df_hi - df_lo + 1
         # The store type is the RHS's type after the promotion the type
@@ -355,14 +335,6 @@ class SliceDFExpansionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         rhs_inferred = getattr(stmt.rhs, 'inferred_type', None)
         scalar_dtype = _scalar_inferred_type(rhs_inferred, cr)
         core, arith_dtype = _arithmetic_core(stmt.rhs, cr)
-        # ``_build_q_simplified`` always produces indices [0, Q) -- for a
-        # ``[df_lo, df_hi]`` slice we need to map back: temporarily
-        # adjust the visitor's per-direction substitution to use the
-        # actual df-index.  Since slice df ranges always start at 0 in
-        # practice (D2Q9 / D3Q19 share this convention), assert and
-        # forward.
-        if df_lo != 0:
-            return None  # the backend's per-DF loop handles the offset
         cse_temp_decls, ast_per_dir = self._build_q_simplified(
             core, q, arith_dtype, cr)
         result = list(cse_temp_decls)
@@ -372,24 +344,6 @@ class SliceDFExpansionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
                 cr, new_lhs, _stored(ast_per_dir[i - df_lo], scalar_dtype, cr)))
         self.expansions_applied += 1
         return result
-
-    def _resolve_df_range(self, lhs: RectSelOfLatticeOutDFs_N,
-                          df_range: Range_N):
-        """Return ``(df_lo, df_hi)`` integers for the DF range, or
-        ``(None, None)`` if the range cannot be resolved here."""
-        if df_range.low is None and df_range.high is None:
-            # Bare ``:`` slice -- covers [0, Q-1] from the lattice meta.
-            lattice_name = lhs.lattice_name.name \
-                if isinstance(lhs.lattice_name, Identifier_N) \
-                else str(lhs.lattice_name)
-            info = self.lattice_info.get(lattice_name)
-            if info is None:
-                return None, None
-            return 0, info['q'] - 1
-        if isinstance(df_range.low, IntLiteral_N) and \
-                isinstance(df_range.high, IntLiteral_N):
-            return df_range.low.value, df_range.high.value
-        return None, None
 
     def _build_single_df_lhs(
             self, lhs: RectSelOfLatticeOutDFs_N, i: int):
@@ -730,7 +684,30 @@ def _scalar_inferred_type(inferred, cr):
     return ArrayDataType_N(cr, 'real64', List_N(cr))
 
 
-def _scan_forced_whole(stmts, block=None) -> set:
+def _expandable_lattice_out_range(stmt, lattice_info) -> tuple[int, int] | None:
+    """Resolve the DF bounds of a lattice store eligible for expansion."""
+    if not isinstance(stmt, LatticeOutSelectionAssignmentStmt_N) or not isinstance(
+            stmt.lhs, RectSelOfLatticeOutDFs_N):
+        return None
+    df_range = stmt.lhs.element_ranges[-1]
+    if df_range.low is None and df_range.high is None:
+        lattice = stmt.lhs.lattice_name
+        name = lattice.name if isinstance(lattice, Identifier_N) else str(lattice)
+        info = lattice_info.get(name) if lattice_info is not None else None
+        if info is None:
+            return None
+        lo, hi = 0, info['q'] - 1
+    elif isinstance(df_range.low, IntLiteral_N) and isinstance(df_range.high, IntLiteral_N):
+        lo, hi = df_range.low.value, df_range.high.value
+    else:
+        return None
+    if (lo != 0 or hi - lo + 1 < _Q_GATE or _is_opaque_only(stmt.rhs)
+            or _contains_known_array_intrinsic(stmt.rhs)):
+        return None
+    return lo, hi
+
+
+def _scan_forced_whole(stmts, block=None, lattice_info=None) -> set:
     """Pre-scan a block's statement list to identify Q-element-array
     names that MUST remain whole arrays.
 
@@ -791,20 +768,7 @@ def _scan_forced_whole(stmts, block=None) -> set:
                 else:
                     sources_to_scan.extend((stmt.lhs, stmt.rhs))
             elif isinstance(stmt, LatticeOutSelectionAssignmentStmt_N):
-                if isinstance(stmt.lhs, RectSelOfLatticeOutDFs_N):
-                    df_range = stmt.lhs.element_ranges[-1]
-                    # A slice with a nonzero lower bound is not expanded
-                    # (see _maybe_expand_lattice_out), so its whole-array
-                    # references must stay whole.
-                    is_slice = (df_range.low is None or (
-                        isinstance(df_range.low, IntLiteral_N) and
-                        isinstance(df_range.high, IntLiteral_N) and
-                        df_range.low.value == 0 and
-                        df_range.low.value != df_range.high.value))
-                    if is_slice and not _is_opaque_only(stmt.rhs) \
-                            and not _contains_known_array_intrinsic(
-                                stmt.rhs):
-                        will_expand = True
+                will_expand = _expandable_lattice_out_range(stmt, lattice_info) is not None
                 if not will_expand:
                     sources_to_scan.append(stmt.rhs)
             else:
