@@ -1693,6 +1693,8 @@ class FortranCodeGenerator(FortranIdentifierScope):
 
         # --- unary ---
         elif isinstance(node, UnaryMinusExpr_N):
+            if isinstance(node.value, IntLiteral_N) and node.value.value == -self._INT64_MIN:
+                return self._fortran_int8(self._INT64_MIN)
             value = self._emit_expr(node.value, context)
             # ``(--0.05d0)``, two signs in a row, is a GNU extension.
             return f'(-({value}))' if value.startswith('-') else f'(-{value})'
