@@ -78,6 +78,20 @@ versions follow upstream end of life and can change in any release.
 
 ### Fixed
 
+- Preserve simultaneous whole-array assignment when the right-hand side
+  reads another index through a reduction, element or slice selection, or
+  array literal. The fix applies to `cpu_highway` and `gpu_cuda_cpp` at
+  every array length and to arrays of 9 or more elements in default
+  `cpu_fortran_serial` builds.
+
+- Remove dead two-dimensional temporaries left by function inlining and
+  constant folding, including nested calls and function-local constants.
+  These programs compile on `cpu_highway` and `gpu_cuda_cpp`.
+
+- Keep locals of 9 or more elements whole when read by short lattice slice
+  stores, including 2–8 DFs starting at DF 0 and bare `:` on shorter
+  lattices, so the stores retain valid references.
+
 - Fold casts of constant one- and two-dimensional arrays on all backends,
   including `bool()` and narrowing casts. Out-of-range real-to-integer
   elements produce a compile-time diagnostic.
