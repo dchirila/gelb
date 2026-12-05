@@ -1182,3 +1182,21 @@ def test_lattice_out_expansion_and_prescan_agree(store, expanded):
     table = ast.dynamics[0].symbol_defs
     assert table.contains_local('q') == (not expanded)
     assert table.contains_local('q_0') == expanded
+
+
+@pytest.mark.parametrize('rhs,expanded', [
+    ('r + r[0]', False),
+    ('{' + ', '.join(f'r[{i}]' for i in reversed(range(9))) + '}', False),
+    ('r + 1.0', True),
+])
+def test_cross_index_updates_keep_the_target_whole(rhs, expanded):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile
+    from gelb.frontend.ASTInvariantValidator import check_stage2
+
+    ast = compile_source(_slice_regression_source(
+        f'array[real, 9] r = f.in[x,y|:]; r = {rhs}; f.out[x,y|:] = r;'
+    ), PipelineProfile.CODEGEN).ast
+    check_stage2(ast)
+    table = ast.dynamics[0].symbol_defs
+    assert table.contains_local('r') == (not expanded)
+    assert table.contains_local('r_0') == expanded

@@ -6,7 +6,7 @@ import itertools
 from gelb.gelb_ast import ASTNodes as A
 from gelb.frontend.ASTInvariantValidator import (
     canonicalize_types, check_c_lowering, check_stage2,
-    c_value_edges, c_global_matrices, c_literal_context,
+    c_value_edges, c_global_matrices, c_literal_context, c_cross_index_self_assign,
 )
 from gelb.midware.BlockMutationHelper import declare_temp, fresh_name
 from gelb.midware.ast_eval import collect_lattice_info
@@ -219,6 +219,33 @@ def lift_sum_args(ast):
                          (A.Identifier_N, A.RectSelOfLatticeInDFs_N), 'gelb_sum_in_')
 
 
+def isolate_self_aliased_array_assignments(ast):
+    """Evaluate cross-index reads before writing any element of the target."""
+    for group in (ast.initializers, ast.dynamics, ast.gauges):
+        for block in group or ():
+            counter = itertools.count(0)
+            statements = []
+            for stmt in block.stmts or ():
+                if c_cross_index_self_assign(stmt):
+                    cr = stmt.code_range
+                    lhs = stmt.lhs
+                    dtype = copy.deepcopy(lhs.inferred_type)
+                    dtype.shape = A.IntLiteral_N(cr, lhs.canonical_type.dims[0])
+                    name = fresh_name(block, 'gelb_self_', counter)
+                    ref = A.Identifier_N(cr, name)
+                    ref.inferred_type = copy.deepcopy(dtype)
+                    ref.canonical_type = lhs.canonical_type
+                    ref.symbol_tag = 'variable declaration'
+                    decl = A.VariableDeclarationStmt_N(cr, dtype, copy.deepcopy(ref),
+                                                       initial_value=stmt.rhs)
+                    declare_temp(block, decl)
+                    statements.append(decl)
+                    stmt.rhs = ref
+                statements.append(stmt)
+            if block.stmts is not None:
+                block.stmts.elements = statements
+
+
 def prepare_c_family_ast(ast, *, capture_ast=None, strict_invariants=True):
     """Copy Stage 2, prepare array expressions, and check the C-family boundary."""
     c_ast = copy.deepcopy(ast)
@@ -226,6 +253,7 @@ def prepare_c_family_ast(ast, *, capture_ast=None, strict_invariants=True):
     lift_matmul_args(c_ast)
     lift_sum_args(c_ast)
     expand_literal_slice_stores(c_ast)
+    isolate_self_aliased_array_assignments(c_ast)
     canonicalize_types(c_ast)
     if capture_ast is not None:
         capture_ast(c_ast, 'c_lowering')

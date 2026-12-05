@@ -11,6 +11,7 @@ from gelb.compiler_pipeline import (
 )
 from gelb.utils.exceptions import GeLBExSyntaxError
 
+from gelb.tests.integration._toolchain import requires_compiler
 from gelb.tests.integration.test_tutorial_regressions import (
     BACKENDS, netCDF4, run_source,
 )
@@ -293,3 +294,84 @@ def test_identifier_mapping_matches_scoped_emission(tmp_path, backend):
     assert all(name in code for name in names)
     data = run_source(tmp_path, backend, source)
     np.testing.assert_array_equal(data['v'], np.ones((2, 4)))
+
+
+def _cross_index_program(n, case):
+    kind = case if case in ('real32', 'int', 'int8', 'int32', 'bool') else 'real'
+    matrix = '{' + ', '.join(
+        '{' + ', '.join('2.0' if col == (row + 1) % n else '1.0' if col == row else '0.0'
+                        for col in range(n)) + '}'
+        for row in range(n)
+    ) + '}'
+    weights = '{' + ', '.join(f'{i + 1}.0' for i in range(n)) + '}'
+    constants = f'const array[real, {{{n}, {n}}}] M = {matrix}; const array[real, {n}] W = {weights};'
+    reversal = '{' + ', '.join(f'r[{i}]' for i in reversed(range(n))) + '}'
+    read = 'f.in[x | :]'
+    local = f'array[{kind}, {n}] r = {kind}({read}); '
+    init = 'f.out[x | :] = W + real(mod(x, 4));'
+    gauge = ' '.join(f'v{i} = f.in[x | {i}];' for i in range(n))
+    if kind == 'bool':
+        local = f'array[bool, {n}] r = {read} > 3.0; '
+    updates = {
+        'matmul': 'matmul(M, r)', 'sum': 'r + sum(r)',
+        'dot': 'W * dot_prod(W, r)', 'dot-self': 'r * dot_prod(r, r)',
+        'reverse': reversal, 'element': 'r + r[0]', 'scaled-element': 'r + r[0] * 0.1',
+        'nested': '0.5 * matmul(M, r) + r', 'multiple': f'r + r[0]; r = {reversal}',
+        'real32': 'matmul(M, r)', 'int': 'r + r[0]', 'int8': 'r + r[0]',
+        'int32': reversal, 'bool': 'r && r[0]',
+    }
+    if case == 'initializer-gauge':
+        init = (f'array[real, {n}] r = W + real(mod(x, 4)); '
+                f'r = {reversal}; f.out[x | :] = r;')
+        dynamic = 'f.out[x | :] = f.in[x | :];'
+        gauge = local + 'r = matmul(M, r); ' + ' '.join(f'v{i} = r[{i}];' for i in range(n))
+    elif case == 'short-store':
+        dynamic = local + f'r = r + r[0]; f.out[x | 0:1] = {{r[{n - 1}], r[0]}};'
+        if n > 2:
+            dynamic += f' f.out[x | 2:{n - 1}] = f.in[x | 2:{n - 1}];'
+    else:
+        dynamic = local + f'r = {updates[case]}; f.out[x | :] = real(r);'
+    return f'''simulation_description("simultaneous array assignment");
+global_constants {{ {constants} }}
+lattices {{ lattice f(1,{n},real,32,true); }}
+initializer I {{ {init} }}
+dynamic D {{ {dynamic} }}
+gauge G -> ({', '.join(f'real v{i}' for i in range(n))}) {{ {gauge} }}
+node_classes {{ node_class B(I,D,G); }}
+geometry {{ nodes[:] = B; }}
+'''
+
+
+@requires_compiler
+@pytest.mark.parametrize('config', [
+    'fortran',
+    *(pytest.param(layout, marks=BACKENDS[1].marks) for layout in ('soa', 'aos', 'cbt')),
+    pytest.param('cuda', marks=(*BACKENDS[2].marks, pytest.mark.gpu)),
+])
+@pytest.mark.parametrize('n', [2, 9])
+@pytest.mark.parametrize('case', [
+    'matmul', 'sum', 'dot', 'dot-self', 'reverse', 'element', 'scaled-element',
+    'nested', 'multiple', 'initializer-gauge', 'short-store', 'real32',
+    'int', 'int8', 'int32', 'bool',
+])
+def test_cross_index_array_assignments_match_plain_fortran(tmp_path, monkeypatch, config, n, case):
+    from gelb.backends.highway.common import _detect_avx512_available
+
+    if config == 'cbt' and not _detect_avx512_available():
+        pytest.skip('the cbt layout needs AVX-512')
+    plain = '--no-slice-simplify --no-scalar-cse'
+    backend = {'fortran': 'cpu_fortran_serial', 'cuda': 'gpu_cuda_cpp'}.get(config, 'cpu_highway')
+    layout = f'--storage-layout {config}' if backend == 'cpu_highway' else ''
+    source = _cross_index_program(n, case)
+
+    def simulate(mode, target, flags):
+        directory = tmp_path / mode
+        directory.mkdir()
+        monkeypatch.setenv('GELBC_EXTRA', flags)
+        fields = run_source(directory, target, source)
+        return tuple(fields[f'v{i}'].tobytes() for i in range(n))
+
+    expected = simulate('reference', 'cpu_fortran_serial', plain)
+    assert simulate('default', backend, layout) == expected
+    if config != 'fortran':
+        assert simulate('plain', backend, f'{layout} {plain}') == expected
