@@ -252,6 +252,16 @@ and function declaration order therefore leave emitted temporary names unchanged
    block-local constant declarations stay. Overflowing narrow-real
    conversions fold to signed infinities, while finite standalone
    promotions remain explicit.
+
+``eliminate_dead_stores``
+   :source:`gelb/midware/DeadStoreElimination.py` walks each block backwards
+   after the post-inlining zero-divisor check. It removes dead declarations
+   and stores only for inliner-bound locals (``inline_binding``). It keeps
+   calls to ``random()`` and user functions, lattice reads (including
+   streaming intrinsics), integer or untyped division, and ``mod()``.
+   A declaration remains if any kept store still needs its target.
+
+``hoist_intrinsic_args``
    :source:`gelb/midware/IntrinsicArgHoisting.py` gives ``dot_prod``
    bare identifiers as arguments.
 ``collinearity_rewrite``, ``scalar_block_cse``, ``slice_df_expansion``
@@ -357,6 +367,14 @@ arguments, scalar statements, array-element stores or expressions containing
 unsupported array intrinsics receive a located ``GeLBExTypeError`` advising
 a local array binding. Multidimensional local arrays retain their existing
 backend rejection.
+
+After literal slice stores are expanded,
+``isolate_self_aliased_array_assignments`` binds the right-hand side of a
+whole-array self-assignment to a typed ``gelb_self_k`` local if it selects
+array elements or uses a reduction that reads the assignment target.
+The copy starts after the temporary is evaluated. Strictly index-aligned
+updates stay in place, and the C-family invariant checks for any residual
+cross-index self-assignment.
 
 ``gelbc --visualize-ast --ast-stage c_lowering`` captures this tree as
 ``2_5_c_lowering``. The stage is also included by ``--ast-stage all`` for
