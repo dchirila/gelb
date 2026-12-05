@@ -449,3 +449,90 @@ def test_direct_generator_rejects_unprepared_literal_store():
     context = pipeline.build_backend_context(result, geometry=geometry)
     with pytest.raises(NotImplementedError, match='prepare the C-family AST'):
         generate_cpu_highway(result.ast, backend_context=context)
+
+
+def _self_assignment_temps(block):
+    return [stmt for stmt in block.stmts if isinstance(stmt, A.VariableDeclarationStmt_N)
+            and stmt.name.name.startswith('gelb_self_')]
+
+
+@pytest.mark.parametrize('rhs', [
+    'matmul(M, r)', 'r + sum(r)', 'W * dot_prod(W, r)',
+    '{r[1], r[0]}', 'r + r[0]', 'r[0:1]',
+])
+def test_cross_index_self_assignments_are_isolated(rhs):
+    text = source(body=f'array[real, 2] r = {{real(x), 2.0}}; r = {rhs}; val = int(r[0]);')
+    text = text.replace('const int N = 2;', 'const int N = 2; const array[real, 2] W = {1., 2.};')
+    ast = stage2(text)
+    with pytest.raises(GeLBInternalInvariantError, match='residual self-aliased array assignment'):
+        check_c_lowering(ast)
+
+    lowered = prepare_c_family_ast(ast)
+    block = lowered.gauges[0]
+    temporary, = _self_assignment_temps(block)
+    assert temporary.name.name == 'gelb_self_0'
+    assert isinstance(temporary.data_type.shape, A.IntLiteral_N)
+    assert temporary.data_type.canonical_type.dims == (2,)
+    assert temporary.data_type.canonical_type.dtype == 'real'
+    assert block.symbol_defs.get_symbol_definition('gelb_self_0').value is temporary
+    store = block.stmts[2]
+    assert store.lhs.name == 'r'
+    assert store.lhs.symbol_tag == ast.gauges[0].stmts[1].lhs.symbol_tag
+    assert store.rhs.name == 'gelb_self_0'
+    check_stage2(lowered)
+
+
+def test_self_assignment_temporary_numbering_restarts_and_skips_occupied_names():
+    body = ('real gelb_self_0 = real(x); array[real, 2] r = {gelb_self_0, 2.0}; '
+            'r = r + r[0]; r = {r[1], r[0]}; ')
+    ast = stage2(minimal_gelb_program_1d(
+        initializer_content=body + 'f.out[x | 0] = int(r[0]);',
+        dynamic_content=body + 'f.out[x | 0] = int(r[0]);',
+        gauge_content=body + 'val = int(r[0]);',
+    ))
+    lowered = prepare_c_family_ast(ast)
+    for block in (lowered.initializers[0], lowered.dynamics[0], lowered.gauges[0]):
+        assert [decl.name.name for decl in _self_assignment_temps(block)] == [
+            'gelb_self_0', 'gelb_self_1', 'gelb_self_2',
+        ]
+    check_stage2(lowered)
+
+
+@pytest.mark.parametrize('rhs', [
+    'r + 1.0', '(1.0 - S) * r + S * W', '-r * r',
+    'matmul(M, r + 1.0)', 'r + sum(2.0 * r)',
+])
+def test_aligned_or_already_lifted_assignments_need_no_self_temporary(rhs):
+    text = source(body=f'array[real, 2] r = {{real(x), 2.0}}; r = {rhs}; val = int(r[0]);')
+    text = text.replace('const int N = 2;', 'const int N = 2; const array[real, 2] W = {1., 2.}; const real S = 0.5;')
+    assert not _self_assignment_temps(prepare_c_family_ast(stage2(text)).gauges[0])
+
+
+@pytest.mark.parametrize('layout', ['soa', 'cbt'])
+@pytest.mark.parametrize('kind,simd', [('real', True), ('bool', False)])
+def test_self_alias_preserves_supported_vector_body(tmp_path, monkeypatch, layout, kind, simd):
+    from gelb.backends.highway.common import _detect_avx512_available
+    from gelb.gelbc import cli
+
+    monkeypatch.setattr(_detect_avx512_available, '_cached', None, raising=False)
+    monkeypatch.setenv('GELB_HAS_AVX512', '1')
+    rhs = 'r + r[0]' if kind == 'real' else 'r || r[0]'
+    program = f'''simulation_description("cross-index vector body");
+lattices {{ lattice f(1,9,{kind},64,true); }}
+initializer I {{ f.out[x | :] = {kind}(x); }}
+dynamic D {{
+    array[{kind}, 9] r = f.in[x | :];
+    r = {rhs};
+    f.out[x | :] = r;
+}}
+gauge G -> (int value) {{ value = int(f.in[x | 0]); }}
+node_classes {{ node_class B(I,D,G); }}
+geometry {{ nodes[:] = B; }}
+'''
+    source_path = tmp_path / 'probe.gelb'
+    source_path.write_text(program)
+    output = tmp_path / 'probe.cpp'
+    result = CliRunner().invoke(cli, [str(source_path), '--backend', 'cpu_highway',
+                                      '--storage-layout', layout, '-o', str(output)])
+    assert result.exit_code == 0, result.output
+    assert ('// Dynamic: D (B) -- SIMD' in output.read_text()) == simd

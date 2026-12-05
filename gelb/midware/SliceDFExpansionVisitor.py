@@ -56,6 +56,7 @@ from itertools import count
 from gelb.midware.BlockMutationHelper import declare_temp, remove_decl, fresh_name, names_available
 
 from gelb.frontend.ASTBaseVisitor import ASTBaseVisitor
+from gelb.frontend.ASTInvariantValidator import c_cross_index_self_assign
 from gelb.frontend.visitor_mixins import ProgramTraversalMixin
 from gelb.frontend.intrinsic_functions import CAST_INTRINSIC_NAMES
 from gelb.gelb_ast.ASTNodes import (
@@ -763,7 +764,8 @@ def _scan_forced_whole(stmts, block=None, lattice_info=None) -> set:
                 lhs_is_qarr = isinstance(stmt.lhs, Identifier_N) \
                     and stmt.lhs.name in qarr_names
                 if lhs_is_qarr and stmt.lhs.name not in cant_expand \
-                        and not _contains_known_array_intrinsic(stmt.rhs):
+                        and not _contains_known_array_intrinsic(stmt.rhs) \
+                        and not c_cross_index_self_assign(stmt):
                     will_expand = True
                 else:
                     sources_to_scan.extend((stmt.lhs, stmt.rhs))

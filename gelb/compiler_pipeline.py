@@ -149,6 +149,8 @@ STAGE25_PASS_SPECS: tuple[PipelinePassSpec, ...] = (
     PipelinePassSpec("lift_matmul_args", "2.5", "Bind matrix-vector arguments", _CODEGEN),
     PipelinePassSpec("lift_sum_args", "2.5", "Bind inline sum arguments", _CODEGEN),
     PipelinePassSpec("expand_literal_slice_stores", "2.5", "Expand literal slice stores", _CODEGEN),
+    PipelinePassSpec("isolate_self_aliased_array_assignments", "2.5",
+                     "Isolate self-aliased array assignments", _CODEGEN),
     PipelinePassSpec("canonicalize_types", "2.5", "Refresh canonical types", _CODEGEN,
                      capture_stage="c_lowering"),
     PipelinePassSpec("check_c_lowering", "G2.5", "Check C-family lowering", _CODEGEN),

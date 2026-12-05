@@ -372,7 +372,8 @@ def test_stage25_registry_matches_pass_and_capture_order(monkeypatch):
         return lambda _: observed.append(name)
 
     for name in ('desugar_local_array_slices', 'lift_matmul_args', 'lift_sum_args',
-                 'expand_literal_slice_stores', 'canonicalize_types',
+                 'expand_literal_slice_stores', 'isolate_self_aliased_array_assignments',
+                 'canonicalize_types',
                  'check_c_lowering', 'check_stage2'):
         monkeypatch.setattr(c_family_lowering, name, step(name))
 

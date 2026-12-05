@@ -118,6 +118,29 @@ def c_value_nodes(root):
             stack.extend(edge[2] for edge in reversed(list(c_value_edges(node))))
 
 
+_CROSS_INDEX_INTRINSICS = ('matmul', 'sum', 'dot_prod', 'determinant', 'transpose', 'inverse')
+
+
+def c_cross_index_self_assign(stmt):
+    """Recognize whole-vector assignments that can read a different index."""
+    if not isinstance(stmt, A.VariableAssignmentStmt_N) or not isinstance(stmt.lhs, A.Identifier_N):
+        return False
+    lhs = stmt.lhs
+    dtype = lhs.canonical_type
+    if dtype is None or dtype.rank != 1 or dtype.dims[0] <= 1:
+        return False
+    for node, *_ in _walk(stmt.rhs):
+        if (isinstance(node, A.RectSelOfArrayElems_N)
+                and isinstance(node.array_name, A.Identifier_N)
+                and node.array_name.name == lhs.name):
+            return True
+        if isinstance(node, A.IntrinsicFunctionCall_N) and node.function_name in _CROSS_INDEX_INTRINSICS:
+            if any(isinstance(arg, A.Identifier_N) and arg.name == lhs.name
+                   for arg, *_ in _walk(node.arguments)):
+                return True
+    return False
+
+
 def c_global_matrices(ast):
     constants = getattr(ast.global_constants, 'stmts', ()) or ()
     return {s.name.name for s in constants if isinstance(s, A.ConstantDefinitionStmt_N)
@@ -226,6 +249,8 @@ class ASTInvariantValidator:
         for group in (ast.initializers, ast.dynamics, ast.gauges):
             for block in group or ():
                 for stmt in block.stmts or ():
+                    if c_cross_index_self_assign(stmt):
+                        raise GeLBInternalInvariantError('C-family residual self-aliased array assignment')
                     literal, invalid = c_literal_context(stmt, matrices)
                     if literal is not None and (invalid is not None or isinstance(
                             stmt, A.LatticeOutSelectionAssignmentStmt_N)):
