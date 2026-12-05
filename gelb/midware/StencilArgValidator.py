@@ -43,7 +43,8 @@ from gelb.gelb_ast.ASTNodes import (
     Program_N,
     TypePromotionNode_N,
 )
-from gelb.midware.ast_eval import collect_lattice_info, eval_const_expr
+from gelb.midware.ast_eval import collect_lattice_info, eval_const_expr, plain
+from gelb.midware.stencil import velocity_names
 from gelb.utils.exceptions import GeLBExStencilError
 
 
@@ -140,8 +141,8 @@ def _validate_one_call(call: IntrinsicFunctionCall_N, ast: Program_N,
                 source_end_line=call.code_range.stop_line,
             )
         vectors = []
-        for vel_node in vel_nodes:
-            value = _find_global_constant(ast, vel_node.name).value
+        for name in velocity_names(vel_set_arg):
+            value = _find_global_constant(ast, name).value
             while isinstance(value, TypePromotionNode_N):
                 value = value.expr
             vectors.append([int(eval_const_expr(e, ast=ast))
@@ -234,7 +235,7 @@ def _validate_one_velocity_vector(call: IntrinsicFunctionCall_N,
     # (0.0, 1.0, -1.0); accept that form too.
     for i, elem in enumerate(elements):
         try:
-            v = eval_const_expr(elem, ast=ast)
+            v = plain(eval_const_expr(elem, ast=ast))
         except (ValueError, TypeError) as e:
             raise GeLBExStencilError(
                 f"{fname}() {axis_label}[{i}] (in '{name}') could "

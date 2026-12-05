@@ -5,7 +5,7 @@ from gelb.frontend.ImplicitsRefsClashPreventerVisitor import reference_position
 from gelb.frontend.implicit_symbols import DIMENSION_CONSTANT_NAMES
 from gelb.frontend.visitor_mixins import BinaryOperationMixin, ArrayLiteralProcessingMixin, ProgramTraversalMixin
 from gelb.gelb_ast.ASTNodes import *
-from gelb.frontend.type_rules import arithmetic_result_type
+from gelb.frontend.type_rules import arithmetic_result_type, common_type
 from gelb.midware.ast_eval import _typed, collect_lattice_info, eval_const_expr, nonfatal_evaluation, plain
 from gelb.utils.exceptions import *
 
@@ -282,6 +282,18 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
         
         # Now current should have an inferred_type
         base_type = self._get_base_scalar_type(current.inferred_type)
+        if node is self._velocity_set:
+            # The type promotion pass uses this common type for every axis.
+            # Keep the first type as the fallback for invalid entries.
+            velocity_type = base_type
+            for entry in node.value.elements[1:]:
+                inferred = getattr(entry, 'inferred_type', None)
+                entry_type = self._get_base_scalar_type(inferred) if isinstance(inferred, ArrayDataType_N) else None
+                velocity_type = common_type(velocity_type, entry_type)
+                if velocity_type is None:
+                    break
+            if velocity_type is not None:
+                base_type = velocity_type
         
         # Create shape based on dimensions
         shape_values = List_N(node.code_range)

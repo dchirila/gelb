@@ -578,33 +578,37 @@ class StatementEmitMixin:
         if not isinstance(lat_id, Identifier_N):
             raise NotImplementedError(
                 "upstream_dfs's lattice argument must be a bare identifier.")
-        for ex_node in ex_nodes:
+        ev_values_list = []
+        ex_names = []
+        for entry in ex_nodes:
+            self._require_wide(entry)
+            ex_node = entry
+            while isinstance(ex_node, TypePromotionNode_N):
+                ex_node = ex_node.expr
             if not isinstance(ex_node, Identifier_N):
                 raise NotImplementedError(
                     "upstream_dfs's velocity-set entries must be bare "
                     "identifiers referring to array constants "
                     "(e.g. EX, EY).")
-        ev_values_list = []
-        for ex_node in ex_nodes:
-            self._require_wide(ex_node)
             vals = self._constant_values(ex_node.name)
             if vals is None or len(vals) != n:
                 raise NotImplementedError(
                     f"upstream_dfs needs {ex_node.name} declared as a "
                     f"{n}-element array constant.")
             ev_values_list.append(vals)
+            ex_names.append(ex_node.name)
         lname = lat_id.name
         sizes = self._grid_sizes()
         for i in range(n):
             # Fold each axis offset for direction i to an integer literal.
             offsets = []
-            for vals, ex_node in zip(ev_values_list, ex_nodes):
+            for vals, velocity_name in zip(ev_values_list, ex_names):
                 try:
                     offsets.append(int(vals[i]))
                 except Exception:
                     raise NotImplementedError(
                         f"upstream_dfs: could not fold "
-                        f"{ex_node.name}[{i}] to a constant integer.")
+                        f"{velocity_name}[{i}] to a constant integer.")
             src_coords = [self._coordinate(c, axis, -off, subtract=True)
                           for axis, (c, off) in enumerate(zip(coord_nodes, offsets))]
             # SIMD-CBT: stencil reads at x +/- 1 cross tile boundaries.

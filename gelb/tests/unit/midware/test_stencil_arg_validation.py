@@ -230,3 +230,133 @@ def test_real_array_with_integer_valued_floats_validates():
     )
     # Should not raise.
     _validate(_wrap_d2q9_program(_VALID_D2Q9_GLOBALS, body))
+
+
+def _velocity_program(intrinsic, widths, *, fractional_axis=None, argument=None, local='',
+                      cast_first=False):
+    coords = ', '.join('xyz'[:len(widths)])
+    axes = ('EX', 'EY', 'EZ')[:len(widths)]
+    declarations = []
+    for axis, (name, width) in enumerate(zip(axes, widths)):
+        positive = '0.5' if axis == fractional_axis else '1'
+        values = ['0', positive, '-1']
+        if width.startswith('real'):
+            values = [str(float(value)) for value in values]
+        if width == 'bool':
+            values = ['false', 'true', 'true']
+        initializer = '{' + ', '.join(values) + '}'
+        if cast_first and axis == 0:
+            initializer = f'{width}({initializer})'
+        declarations.append(f'const array[{width}, 3] {name} = {initializer};')
+    velocity = argument or '{' + ', '.join(axes) + '}'
+    shape = ', '.join('16' for _ in widths)
+    periodic = ', '.join('true' for _ in widths)
+    ranges = ', '.join(':' for _ in widths)
+    return f'''
+    simulation_description("Velocity set normalization");
+    global_constants {{ {" ".join(declarations)} }}
+    lattices {{ lattice f({len(widths)}, 3, real, {{{shape}}}, {{{periodic}}}); }}
+    initializer I {{ f.out[{coords} | :] = {{1.0, 2.0, 3.0}}; }}
+    dynamic D {{
+        {local}
+        array[real, 3] incoming = {intrinsic}(f, {coords}, {velocity});
+        f.out[{coords} | :] = incoming;
+    }}
+    gauge G -> (real v) {{ v = f.in[{coords} | 0]; }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[{ranges}] = B; }}
+    '''
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS', 'PROGRAM_ANALYSIS'])
+@pytest.mark.parametrize('intrinsic', ['upstream_dfs', 'bounce_back_dfs'])
+@pytest.mark.parametrize('widths,common', [
+    (('int32', 'int'), 'int'), (('int', 'int32'), 'int'),
+    (('int8', 'int16'), 'int16'), (('int', 'int64'), 'int64'),
+    (('int64', 'int'), 'int64'), (('int32', 'real'), 'real'),
+    (('real', 'int32'), 'real'), (('real32', 'real'), 'real'),
+    (('real', 'real64'), 'real64'), (('real64', 'real'), 'real64'),
+    (('int8', 'int32', 'int'), 'int'),
+    (('int', 'int'), 'int'), (('real', 'real'), 'real'),
+])
+def test_velocity_set_uses_common_type_after_promotion(profile, intrinsic, widths, common):
+    from gelb.compiler_pipeline import PipelineOptions, PipelineProfile, _walk_nodes, compile_source
+    from gelb.gelb_ast.ASTNodes import (
+        Array1DLiteral_N, Identifier_N, IntrinsicFunctionCall_N, TypePromotionNode_N,
+    )
+    from gelb.gelb_ast.CanonicalType import CanonicalType
+
+    captured = []
+
+    def capture(ast, stage):
+        if stage != 'promotions':
+            return
+        [call] = [node for node in _walk_nodes(ast.dynamics)
+                  if isinstance(node, IntrinsicFunctionCall_N) and node.function_name == intrinsic]
+        velocities = call.arguments[-1]
+        assert isinstance(velocities, Array1DLiteral_N)
+        assert velocities.inferred_type.element_dtype == common
+        assert velocities.canonical_type == CanonicalType(common, (len(widths),))
+        axes = ('EX', 'EY', 'EZ')[:len(widths)]
+        for axis, width, entry in zip(axes, widths, velocities.value.elements, strict=True):
+            assert entry.canonical_type == CanonicalType(common, (3,))
+            if width != common:
+                assert isinstance(entry, TypePromotionNode_N)
+                assert entry.target_type.element_dtype == common
+                entry = entry.expr
+            assert isinstance(entry, Identifier_N)
+            assert entry.name == axis
+            assert entry.inferred_type.element_dtype == width
+            assert entry.canonical_type == CanonicalType(width, (3,))
+        captured.append(stage)
+
+    compile_source(_velocity_program(intrinsic, widths), PipelineProfile[profile],
+                   PipelineOptions(capture_ast=capture))
+    assert captured == ['promotions']
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS'])
+@pytest.mark.parametrize('intrinsic', ['upstream_dfs', 'bounce_back_dfs'])
+@pytest.mark.parametrize('widths,axis', [(('int32', 'real'), 1), (('real', 'int32'), 0)])
+def test_fractional_component_is_rejected_in_either_order(profile, intrinsic, widths, axis):
+    from gelb.compiler_pipeline import PipelineProfile, compile_source
+
+    source = _velocity_program(intrinsic, widths, fractional_axis=axis)
+    with pytest.raises(GeLBExStencilError, match='is 0.5, which is not integer-valued'):
+        compile_source(source, PipelineProfile[profile])
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS'])
+@pytest.mark.parametrize('intrinsic', ['upstream_dfs', 'bounce_back_dfs'])
+@pytest.mark.parametrize('width', ['int8', 'int16', 'int32', 'real32'])
+def test_narrow_cast_velocity_accepts_integral_components(profile, intrinsic, width):
+    from gelb.compiler_pipeline import PipelineProfile, compile_source
+
+    source = _velocity_program(intrinsic, (width, 'int'), cast_first=True)
+    compile_source(source, PipelineProfile[profile])
+
+
+@pytest.mark.parametrize('profile', ['CODEGEN', 'DIAGNOSTICS'])
+@pytest.mark.parametrize('intrinsic', ['upstream_dfs', 'bounce_back_dfs'])
+def test_narrow_cast_velocity_reports_the_fractional_component(profile, intrinsic):
+    from gelb.compiler_pipeline import PipelineProfile, compile_source
+
+    source = _velocity_program(intrinsic, ('real32', 'int'), fractional_axis=0, cast_first=True)
+    with pytest.raises(GeLBExStencilError, match=r"EX\[1\] \(in 'EX'\) is 0\.5, which is not integer-valued"):
+        compile_source(source, PipelineProfile[profile])
+
+
+@pytest.mark.parametrize('intrinsic', ['upstream_dfs', 'bounce_back_dfs'])
+@pytest.mark.parametrize('widths,argument,local,message', [
+    (('int32', 'bool'), None, '', 'False, which is not integer-valued'),
+    (('int32', 'int'), '{EX, EY + EY}', '', 'must be an identifier'),
+    (('int32', 'int'), '{EX, local_y}', 'array[int, 3] local_y = EY;', 'not a global constant'),
+])
+def test_mixed_velocity_set_still_requires_global_numeric_names(
+        intrinsic, widths, argument, local, message):
+    from gelb.compiler_pipeline import PipelineProfile, compile_source
+    from gelb.utils.exceptions import GeLBExTypeError
+
+    with pytest.raises((GeLBExStencilError, GeLBExTypeError), match=message):
+        compile_source(_velocity_program(intrinsic, widths, argument=argument, local=local),
+                       PipelineProfile.DIAGNOSTICS)

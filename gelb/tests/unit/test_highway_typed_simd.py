@@ -421,6 +421,31 @@ def test_streaming_with_a_narrow_velocity_set_is_scalar(dynamic, layout):
     assert_path(wide, layout, 'Dynamic', 'D', True)
 
 
+@pytest.mark.parametrize('layout', ['soa', 'cbt'])
+@pytest.mark.parametrize('intrinsic', ['upstream_dfs', 'bounce_back_dfs'])
+@pytest.mark.parametrize('x_kind,y_kind,vector', [
+    ('int32', 'int', True), ('int', 'int32', True), ('int8', 'int16', False),
+])
+def test_streaming_vector_path_uses_normalized_velocity_width(layout, intrinsic, x_kind, y_kind, vector):
+    source = f'''
+    simulation_description("Mixed velocity widths");
+    global_constants {{
+        const array[{x_kind}, 3] EX = {{0, 1, -1}};
+        const array[{y_kind}, 3] EY = {{0, 0, 0}};
+    }}
+    lattices {{ lattice f(2, 3, real, {{64, 8}}, {{true, true}}); }}
+    initializer I {{ f.out[x, y | :] = real(x); }}
+    dynamic D {{
+        array[real, 3] streamed = {intrinsic}(f, x, y, {{EX, EY}});
+        f.out[x, y | :] = streamed;
+    }}
+    gauge G -> (real v) {{ v = f.in[x, y | 0]; }}
+    node_classes {{ node_class B(I, D, G); }}
+    geometry {{ nodes[:, :] = B; }}
+    '''
+    assert_path(highway(source, layout).generate(), layout, 'Dynamic', 'D', vector)
+
+
 @pytest.mark.parametrize('layout', LAYOUTS)
 @pytest.mark.parametrize('case', tuple(VECTOR_FORMS))
 def test_block_with_vector_form_is_vector_in_every_layout(case, layout):

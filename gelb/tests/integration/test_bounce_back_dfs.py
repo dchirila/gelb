@@ -7,6 +7,9 @@ import pytest
 
 from gelb.tests.integration.test_tutorial_regressions import BACKENDS, run_source
 from gelb.tests.integration._toolchain import requires_cpp_highway_compiler
+from gelb.tests.integration.test_constant_coefficients import (
+    CONFIGS as STREAMING_CONFIGS, _skip_cbt_without_avx512,
+)
 
 
 def probe_source(d, periodic, speed=1):
@@ -150,3 +153,59 @@ def test_highway_vector_paths(tmp_path, layout):
     assert "// x = SIMD body" in code
     if layout == "cbt":
         assert "hn::TwoTablesLookupLanes" in code
+
+
+def _streaming_source(widths, intrinsic, moving_lid):
+    d = len(widths)
+    source, _, velocities = probe_source(d, [True] * d)
+    for axis, (name, width) in enumerate(zip(('EX', 'EY', 'EZ'), widths)):
+        values = ', '.join(str(v[axis]) for v in velocities)
+        start = source.index(f'const array[real, {len(velocities)}] {name}')
+        end = source.index(';', start)
+        source = source[:start] + f'const array[{width}, {len(velocities)}] {name} = {{{values}}}' + source[end:]
+    if intrinsic == 'upstream_dfs':
+        source = source.replace('bounce_back_dfs(', 'upstream_dfs(')
+    if moving_lid:
+        source = source.replace('= reflected;', '= reflected + 0.125 * (EX * real(x));')
+    return source
+
+
+@pytest.mark.parametrize('backend,layout', STREAMING_CONFIGS)
+@pytest.mark.parametrize('intrinsic,widths,moving_lid', [
+    (intrinsic, widths, False)
+    for intrinsic in ('upstream_dfs', 'bounce_back_dfs')
+    for widths in (
+        ('int32', 'int'), ('int', 'int32'), ('int8', 'int16'), ('int16', 'int8'),
+        ('int', 'int64'), ('int64', 'int'), ('int32', 'real'), ('real', 'int32'),
+        ('real32', 'real'), ('int8', 'int32', 'int'),
+    )
+] + [('bounce_back_dfs', ('int32', 'int'), True)])
+def test_mixed_velocity_sets_match_uniform_controls(tmp_path, monkeypatch, backend, layout,
+                                                    intrinsic, widths, moving_lid):
+    _skip_cbt_without_avx512(layout)
+    optimized = _streaming_source(widths, intrinsic, moving_lid)
+    control = _streaming_source(('int',) * len(widths), intrinsic, moving_lid)
+    if moving_lid:
+        # EX also participates in arithmetic outside the velocity set.
+        from gelb.compiler_pipeline import PipelineProfile, compile_source
+        ast = compile_source(optimized, PipelineProfile.CODEGEN).ast
+        ex = next(s for s in ast.global_constants.stmts if s.name.name == 'EX')
+        assert ex.data_type.canonical_type.dtype == 'int32'
+    results = []
+    for name, source, plain in [
+        ('mixed', optimized, False), ('mixed-plain', optimized, True),
+        ('uniform-plain', control, True),
+    ]:
+        flags = [f'--storage-layout {layout}'] if layout else []
+        if plain:
+            flags += ['--no-slice-simplify', '--no-scalar-cse']
+        monkeypatch.setenv('GELBC_EXTRA', ' '.join(flags))
+        directory = tmp_path / name
+        directory.mkdir()
+        results.append(run_source(directory, backend, source, timesteps=2))
+    expected = results[-1]
+    for actual in results[:-1]:
+        assert actual.keys() == expected.keys()
+        for name, array in actual.items():
+            assert (array.shape, array.dtype) == (expected[name].shape, expected[name].dtype)
+            assert array.tobytes() == expected[name].tobytes(), name

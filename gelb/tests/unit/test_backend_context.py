@@ -218,8 +218,8 @@ def test_promoted_velocity_entries(intrinsic):
                      dynamic=f'array[real,3] u={intrinsic}(f,x,EX); f.out[x|:]=u;')
     result = compile_source(source, PipelineProfile.CODEGEN,
                             PipelineOptions(require_stencils=True, require_geometry=True))
-    # The bounce validator rejects mixed-width source sets; exercise the context
-    # handoff independently of that earlier validation.
+    # Wrap the single axis explicitly to exercise the context handoff
+    # independently of the type promotion pass.
     call = next(n for n in _walk_nodes((result.ast,))
                 if isinstance(n, A.IntrinsicFunctionCall_N) and n.function_name == intrinsic)
     call.arguments.elements[-1] = A.TypePromotionNode_N(
