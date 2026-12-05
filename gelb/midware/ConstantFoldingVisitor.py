@@ -1100,8 +1100,8 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
     def _try_fold_cast(self, node, target_name, arg):
         """Fold a type-cast intrinsic on a constant argument.
 
-        Returns a new integer, real, or boolean literal if foldable, else
-        None.  Truncates real -> int toward zero (Fortran semantics).
+        Returns a scalar or array literal if foldable, else None.
+        Truncates real -> int toward zero (Fortran semantics).
         Bool -> numeric: true -> 1, false -> 0.
         """
         # Unwrap implicit promotion wrappers around the argument
@@ -1111,6 +1111,21 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
             value = inner.value == 'true'
         elif self._is_foldable_scalar(arg):
             value = self._scalar_value(arg)
+        elif self._is_constant_array(arg):
+            # Fold literal arrays without substituting named arrays in
+            # runtime blocks. Global constant definitions inline them first.
+            try:
+                if isinstance(inner, Array2DLiteral_N):
+                    rows = [[convert(v, target_name) for v in row]
+                            for row in self._typed_matrix(arg)]
+                    return self._matrix_to_ast(rows, node.code_range, node)
+                values = [convert(v, target_name)
+                          for v in self._typed_vector(arg, self._element_dtype(arg))]
+                return self._vector_to_ast(values, node.code_range, node)
+            except ConstantEvaluationError as exc:
+                raise self._diagnostic(node, exc)
+            except (OverflowError, ValueError):
+                return None
         else:
             return None
         # The conversion is ast_eval's: an integer to a narrower

@@ -2110,3 +2110,82 @@ def test_streaming_intrinsics_use_the_lattice_element_width(tmp_path, backend, l
     for result in ('ni', 'bi'):
         np.testing.assert_array_equal(data[result][-1], x // 2)
     np.testing.assert_array_equal(data['bb'][-1], np.full(x.shape, 54.0))
+
+
+@pytest.mark.parametrize('backend,layout', MATMUL_CONFIGS)
+def test_constant_array_casts_preserve_values_and_widths(tmp_path, backend, layout):
+    from click.testing import CliRunner
+    from shlex import split
+
+    from gelb.gelbc import cli
+    from gelb.tests.integration._toolchain import NC_FFLAGS
+
+    _skip_cbt_without_avx512(layout)
+    source = """
+    simulation_description("Constant array casts");
+    global_constants {
+        const array[real, 2] A = {1.75, 2.25};
+        const array[int, 2] IA = {0, 1};
+        const array[real, {2, 2}] M = {{0.0, -0.0}, {0.5, 2.5}};
+        const array[real32, 2] V32 = {0.1, -0.0};
+        const array[int32, 5] E = {1, 2, 3, 4, 5};
+        const array[bool, 2] BC = bool(A);
+        const array[bool, {2, 2}] BM = bool(M);
+        const array[int, 2] IC = int(A);
+        const array[int, {2, 2}] IM = int(M);
+        const array[int8, 2] W = int8({300, -129});
+        const array[real32, 2] R = real32(A);
+        const array[real32, 2] Inf = real32({1.0e40, -1.0e40});
+        const array[real, 2] Wide = real(V32);
+        const array[int, 2] Cmp = int(A > 1.5);
+        const array[bool, 2] Shift = bool(IA - 1);
+        const array[bool, 2] And = false && (int(A) == 1);
+        const int Extent = IC[1];
+    }
+    lattices { lattice f(1, 1, real, 67, true); }
+    initializer I { f.out[x | 0] = real(x); }
+    dynamic D { f.out[x | 0] = f.in[x | 0]; }
+    gauge G -> (int bits, int integer_casts, real widened, real negative_zero,
+                real narrowed, real pos_inf, real neg_inf, real runtime_cast) {
+        const array[bool, 3] LB = bool({0, 1, 2});
+        array[real, Extent] sized = real(x);
+        array[real, 5] v = f.in[x | 0];
+        array[real, 5] product = real(E) * v;
+        bits = int(BC[0]) + 2 * int(BC[1]) + 4 * int(BM[0, 1]) + 8 * int(BM[1, 0])
+             + 16 * int(Shift[0]) + 32 * int(Shift[1]) + 64 * int(And[0]) + 128 * int(And[1])
+             + 256 * int(LB[0]) + 512 * int(LB[1]) + 1024 * int(LB[2]);
+        integer_casts = IC[0] + 10 * IC[1] + 100 * IM[1, 1] + 1000 * Cmp[0]
+                      + 10000 * Cmp[1] + 100000 * int(W[0]) + 10000000 * int(W[1]);
+        widened = Wide[0];
+        negative_zero = Wide[1];
+        narrowed = real(R[0]);
+        pos_inf = real(Inf[0]);
+        neg_inf = real(Inf[1]);
+        runtime_cast = sized[1] + product[4];
+    }
+    node_classes { node_class B(I, D, G); }
+    geometry { nodes[:] = B; }
+    """
+    if backend == 'cpu_fortran_serial':
+        path, out = tmp_path / 'casts.gelb', tmp_path / 'casts.f90'
+        path.write_text(source)
+        emission = CliRunner().invoke(cli, [str(path), '-b', backend, '-o', str(out)])
+        assert emission.exit_code == 0, emission.output
+        syntax = subprocess.run(['gfortran', '-fsyntax-only', *split(NC_FFLAGS), str(out)],
+                                cwd=tmp_path, capture_output=True, text=True)
+        assert syntax.returncode == 0, syntax.stdout + syntax.stderr
+    data = run_matmul_source(tmp_path / 'run', backend, source, layout, strict=True)
+    expected = {
+        'bits': 1 + 2 + 8 + 16 + 512 + 1024,
+        'integer_casts': 1 + 20 + 200 + 1000 + 10000 + 4400000 + 1270000000,
+        'widened': 0.10000000149011612,
+        'negative_zero': -0.0,
+        'narrowed': 1.75,
+        'pos_inf': np.inf,
+        'neg_inf': -np.inf,
+        'runtime_cast': 6.0 * np.arange(67),
+    }
+    for name, value in expected.items():
+        field = data[name][-1]
+        target = np.broadcast_to(np.asarray(value, dtype=field.dtype), field.shape)
+        assert field.tobytes() == target.tobytes(), name
