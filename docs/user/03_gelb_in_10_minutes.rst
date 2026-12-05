@@ -346,6 +346,8 @@ dynamic block much more compact:
 
 In 1D the velocity-set argument is a single 1D array: ``upstream_dfs(f, x, EX)``.
 In 3D it is ``upstream_dfs(f, x, y, z, {EX, EY, EZ})``.
+Velocity sets may mix global constant arrays of any integer or real width,
+and every element must have an integral value.
 ``bounce_back_dfs`` takes the same arguments. Both return an array with
 ``Q`` elements of the named lattice's type.
 

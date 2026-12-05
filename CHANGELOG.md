@@ -78,6 +78,14 @@ versions follow upstream end of life and can change in any release.
 
 ### Fixed
 
+- Fold casts of constant one- and two-dimensional arrays on all backends,
+  including `bool()` and narrowing casts. Out-of-range real-to-integer
+  elements produce a compile-time diagnostic.
+- Accept mixed-width integer and real velocity vectors in `upstream_dfs`
+  and `bounce_back_dfs`. Fractional components remain an error.
+- Emit the minimum signed 64-bit integer with standard Fortran syntax
+  in unrolled array elements and periodic spatial offsets.
+
 - Keep local arrays whole when they receive `matmul` or streaming results,
   including assignments to a function output. Keep arrays available for
   element and slice stores on backends that support those stores.

@@ -611,10 +611,11 @@ exactly like regular function calls.
 - The middle arguments are the **current cell coordinates** (the
   implicit `x`, `y`, `z` variables). They are *not* evaluated as
   general expressions; the compiler reads them positionally.
-- The last argument is the **velocity set** as compile-time integer
-  arrays (e.g. `{EX, EY}` where `EX` and `EY` are global constants).
-  The compiler reads the constant values to compute streaming
-  offsets at code-generation time.
+- The last argument is the **velocity set** of global constant 1-D
+  arrays (e.g. `{EX, EY}`). Entries may mix integer and real element
+  types of any width. Stage 1 promotes the entries to their common type.
+  The compiler reads the declared constant values as integer streaming
+  offsets and rejects fractional values.
 
 The result is an `array[<lattice_type>, q]` with the named lattice's
 element type, gathered from neighboring cells:
