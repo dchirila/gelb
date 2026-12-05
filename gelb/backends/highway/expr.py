@@ -56,6 +56,7 @@ from gelb.gelb_ast.ASTNodes import (
 )
 from gelb.midware.ast_eval import is_periodic
 from gelb.midware.ast_simplify import is_pure, numeric_kind
+from gelb.midware.stencil import velocity_names
 
 
 class ConstantOperand(str):
@@ -1099,7 +1100,7 @@ class ExpressionEmitMixin:
             elems = vel.elements if isinstance(vel, List_N) else vel.value
         for elem in elems:
             self._require_wide(elem)
-        key = tuple(e.name for e in elems)
+        key = velocity_names(vel)
         offsets = [int(self.backend_context.global_constants[name].folded[i]) for name in key]
         opposite = self.backend_context.opp_tables[key][i]
         coords = [self._coordinate(c, axis, bounce=True)
