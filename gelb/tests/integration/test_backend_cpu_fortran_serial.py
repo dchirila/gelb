@@ -17,6 +17,9 @@ from gelb.compiler_pipeline import (
 from gelb.tests.test_utils import minimal_gelb_program_1d
 from gelb.midware.geometry import resolve_geometry
 from gelb.frontend.ASTInvariantValidator import check_stage2
+from gelb.tests.integration.test_constant_coefficients import (
+    CONFIGS as INT64_CONFIGS, _skip_cbt_without_avx512,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -1639,3 +1642,53 @@ class TestSpatialLoopElision:
         assert 'gelb_buf_g_val(0, 0)' in excerpt, (
             "Expected gauge buffer fill to use literal (0, 0) for the "
             "elided x,y coordinates.  Got:\n" + excerpt)
+
+
+@pytest.mark.parametrize('backend,layout', INT64_CONFIGS)
+def test_unrolled_int64_minimum_matches_plain_build(tmp_path, monkeypatch, backend, layout):
+    import shlex
+    import subprocess
+
+    import numpy as np
+    from click.testing import CliRunner
+
+    from gelb.gelbc import cli
+    from gelb.tests.integration._toolchain import NC_FFLAGS
+    from gelb.tests.integration.test_tutorial_regressions import run_source
+
+    _skip_cbt_without_avx512(layout)
+    source = """
+    simulation_description("Minimum int64 array element");
+    global_constants { const array[int, 9] K = {-9223372036854775808, 0, 1, 2, 3, 4, 5, 6, 7}; }
+    lattices { lattice f(1, 9, int, 17, true); }
+    initializer I { f.out[x | :] = 0; }
+    dynamic D { f.out[x | :] = K + x; }
+    gauge G -> (int value, int control) {
+        value = f.in[x | 0];
+        control = f.in[x | 8];
+    }
+    node_classes { node_class B(I, D, G); }
+    geometry { nodes[:] = B; }
+    """
+    default_flags = [f'--storage-layout {layout}'] if layout else []
+    plain_flags = ['--no-slice-simplify', '--no-scalar-cse']
+    results = []
+    for mode, flags in [('default', []), ('plain', plain_flags)]:
+        path = tmp_path / mode
+        path.mkdir()
+        monkeypatch.setenv('GELBC_EXTRA', ' '.join(default_flags + flags))
+        data = run_source(path, backend, source)
+        expected = np.arange(17, dtype=np.int64)
+        np.testing.assert_array_equal(data['value'][-1], expected + np.iinfo(np.int64).min)
+        np.testing.assert_array_equal(data['control'][-1], expected + 7)
+        results.append(data)
+        if backend == 'cpu_fortran_serial':
+            out = path / 'minimum.f90'
+            emission = CliRunner().invoke(cli, [str(path / 'probe.gelb'), '-b', backend, '-o', str(out), *flags])
+            assert emission.exit_code == 0, emission.output
+            assert '9223372036854775808_8' not in out.read_text()
+            syntax = subprocess.run(['gfortran', '-fsyntax-only', *shlex.split(NC_FFLAGS), str(out)],
+                                    cwd=path, capture_output=True, text=True)
+            assert syntax.returncode == 0, syntax.stdout + syntax.stderr
+    for name in ('value', 'control'):
+        assert results[0][name].tobytes() == results[1][name].tobytes()

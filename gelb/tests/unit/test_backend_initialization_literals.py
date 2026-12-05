@@ -11,11 +11,11 @@ from gelb.gelbc import cli
 from gelb.tests.integration._toolchain import NC_FFLAGS, requires_compiler
 
 
-def emit_fortran(tmp_path, source):
+def emit_fortran(tmp_path, source, *flags):
     path, out = tmp_path / "literal.gelb", tmp_path / "literal.f90"
     path.write_text(source)
     run = CliRunner().invoke(cli, [str(path), "-b", "cpu_fortran_serial",
-                                  "-o", str(out), "--nc-output", "out.nc"])
+                                  "-o", str(out), "--nc-output", "out.nc", *flags])
     assert run.exit_code == 0, run.output
     return out
 
@@ -88,6 +88,54 @@ geometry {{ nodes[:] = B; }}
 """
     out = emit_fortran(tmp_path, source)
     assert out.read_text().count(spelling) >= 2
+    run = subprocess.run(["gfortran", "-fsyntax-only", *shlex.split(NC_FFLAGS), str(out)],
+                         cwd=tmp_path, capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@requires_compiler
+@pytest.mark.parametrize("minimum", ["-9223372036854775808", "-9223372036854775807 - 1"])
+@pytest.mark.parametrize("expression", ["K", "K + x"])
+def test_unrolled_int64_minima_pass_unflagged_fortran_syntax(tmp_path, minimum, expression):
+    source = f"""
+simulation_description("Unrolled minimum int64 element");
+global_constants {{ const array[int, 9] K = {{{minimum}, 0, 1, 2, 3, 4, 5, 6, 7}}; }}
+lattices {{ lattice f(1, 9, int, 17, true); }}
+initializer I {{ f.out[x | :] = 0; }}
+dynamic D {{ f.out[x | :] = {expression}; }}
+gauge G -> (int value) {{ value = f.in[x | 0]; }}
+node_classes {{ node_class B(I, D, G); }}
+geometry {{ nodes[:] = B; }}
+"""
+    out = emit_fortran(tmp_path, source)
+    assert _int64_min_spelling(out) >= 2
+    _check_unflagged_fortran(tmp_path, out)
+
+
+@requires_compiler
+@pytest.mark.parametrize("flags", [(), ("--no-slice-simplify", "--no-scalar-cse")], ids=["default", "plain"])
+def test_periodic_int64_min_offset_passes_unflagged_fortran_syntax(tmp_path, flags):
+    source = """
+simulation_description("Minimum int64 periodic offset");
+lattices { lattice f(1, 1, int, 17, true); }
+initializer I { f.out[x | 0] = x; }
+dynamic D { f.out[x | 0] = f.in[x + (-9223372036854775808) | 0]; }
+gauge G -> (int value) { value = f.in[x | 0]; }
+node_classes { node_class B(I, D, G); }
+geometry { nodes[:] = B; }
+"""
+    out = emit_fortran(tmp_path, source, *flags)
+    assert _int64_min_spelling(out) >= 1
+    _check_unflagged_fortran(tmp_path, out)
+
+
+def _int64_min_spelling(out):
+    text = out.read_text()
+    assert "9223372036854775808_8" not in text
+    return text.count("(-9223372036854775807_8 - 1_8)")
+
+
+def _check_unflagged_fortran(tmp_path, out):
     run = subprocess.run(["gfortran", "-fsyntax-only", *shlex.split(NC_FFLAGS), str(out)],
                          cwd=tmp_path, capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
