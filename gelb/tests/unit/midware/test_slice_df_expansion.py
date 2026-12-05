@@ -1150,3 +1150,35 @@ def test_multidimensional_reduction_keeps_both_slice_axes():
         assert isinstance(selection, RectSelOfArrayElems_N)
         assert selection.canonical_type.dims == (2, 9)
         assert [(r.low.value, r.high.value) for r in selection.element_ranges] == [(0, 1), (0, 8)]
+
+
+@pytest.mark.parametrize('store,expanded', [
+    ('f.out[x, y | 0:1] = {q[8], 1.0};', False),
+    ('f.out[x, y | 0:1] = q[7:8];', False),
+    ('f.out[x, y | 0:1] = q[7:8] * 2.0;', False),
+    ('f.out[x, y | 0:1] = {f.in[x, y | 0] + q[8], 1.0};', False),
+    ('f.out[x, y | 0:7] = q[1:8];', False),
+    ('f.out[x, y | 0:0] = q[8];', False),
+    ('f.out[x, y | 1:2] = q[7:8];', False),
+    ('g.out[x, y | :] = {q[7], q[8]};', False),
+    ('g.out[x, y | :] = {q[7], q[8]}; f.out[x, y | :] = q;', False),
+    ('h.out[x, y | :] = q[8];', False),
+    ('f.out[x, y | 0] = q[8];', False),
+    ('f.out[x, y | :] = q;', True),
+])
+def test_lattice_out_expansion_and_prescan_agree(store, expanded):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile
+    from gelb.frontend.ASTInvariantValidator import check_stage2
+
+    source = _slice_regression_source('array[real, 9] q = W * real(x + 1); ' + store)
+    source = source.replace(
+        'lattice f(2, 9, real, {N, N}, {true, true});',
+        'lattice f(2, 9, real, {N, N}, {true, true}); '
+        'lattice g(2, 2, real, {N, N}, {true, true}); '
+        'lattice h(2, 1, real, {N, N}, {true, true});',
+    )
+    ast = compile_source(source, PipelineProfile.CODEGEN).ast
+    check_stage2(ast)
+    table = ast.dynamics[0].symbol_defs
+    assert table.contains_local('q') == (not expanded)
+    assert table.contains_local('q_0') == expanded

@@ -613,3 +613,61 @@ def test_fortran_store_and_multidimensional_slice_values(tmp_path, monkeypatch, 
     else:
         expected = np.full((9, 4, 8), 6.0)
     _run_slice_repair_modes(tmp_path, monkeypatch, 'cpu_fortran_serial', None, _slice_program(body), expected)
+
+
+@pytest.mark.parametrize('backend,layout', _SLICE_CONFIGS)
+@pytest.mark.parametrize('case', ['literal', 'slice', 'scaled', 'read', 'pair', 'combined', 'singleton'])
+def test_short_lattice_stores_read_whole_locals(tmp_path, monkeypatch, backend, layout, case):
+    from gelb.backends.highway.common import _detect_avx512_available
+    from gelb.tests.integration.test_tutorial_regressions import run_source
+
+    if layout == 'cbt' and not _detect_avx512_available():
+        pytest.skip('the cbt layout needs AVX-512')
+    stores = {
+        'literal': '{q[8], 1.0}',
+        'slice': 'q[7:8]',
+        'scaled': '2.0 * q[7:8]',
+        'read': '{f.in[x, y | 0] + q[8], 1.0}',
+    }
+    declaration = 'array[real, 9] q = W * real(x + 1); '
+    x = np.arange(8, dtype=float)
+    expected = {}
+    if case in stores:
+        source = _slice_program(
+            declaration + f'f.out[x, y | 0:1] = {stores[case]}; '
+            'f.out[x, y | 2:8] = f.in[x, y | 2:8];')
+        first, second = {
+            'literal': (9 * (x + 1), np.ones_like(x)),
+            'slice': (8 * (x + 1), 9 * (x + 1)),
+            'scaled': (16 * (x + 1), 18 * (x + 1)),
+            'read': (10 * (x + 1), np.ones_like(x)),
+        }[case]
+        expected = {'v0': first, 'v1': second}
+    else:
+        singleton = case == 'singleton'
+        extra = 'q[8]' if singleton else '{q[7], q[8]}'
+        update = 'q' if case == 'combined' else 'f.in[x, y | :]'
+        source = _slice_program(declaration + f'g.out[x, y | :] = {extra}; f.out[x, y | :] = {update};')
+        source = source.replace('lattices {', f'lattices {{ lattice g(2,{1 if singleton else 2},real,{{8,4}},{{true,true}});')
+        source = source.replace('= real(x) + W;', '= real(x) + W; g.out[x, y | :] = 0.0;')
+        source = source.replace('real v8)', 'real v8, real w0)' if singleton else 'real v8, real w0, real w1)')
+        source = source.replace('v8 = f.in[x,y|8];', 'v8 = f.in[x,y|8]; w0 = g.in[x,y|0];'
+                                + ('' if singleton else ' w1 = g.in[x,y|1];'))
+        expected = {'w0': (9 if singleton else 8) * (x + 1)}
+        if not singleton:
+            expected['w1'] = 9 * (x + 1)
+        if case == 'combined':
+            expected['v8'] = 9 * (x + 1)
+
+    flags = f'--storage-layout {layout}' if layout else ''
+    values = []
+    for mode, extra_flags in [('default', ''), ('plain', ' --no-slice-simplify --no-scalar-cse')]:
+        monkeypatch.setenv('GELBC_EXTRA', flags + extra_flags)
+        directory = tmp_path / mode
+        directory.mkdir()
+        data = run_source(directory, backend, source)
+        for name, value in expected.items():
+            actual = data[name][-1]
+            assert actual.tobytes() == np.broadcast_to(value, actual.shape).tobytes()
+        values.append({name: field.tobytes() for name, field in data.items()})
+    assert values[0] == values[1]
