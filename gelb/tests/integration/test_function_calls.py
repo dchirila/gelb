@@ -822,3 +822,55 @@ def test_sibling_constant_array_does_not_capture_element_store(tmp_path, backend
     source = program('array[int, 2] k = {1, 2}; k[0] = 3; f.out[x, y | 1] = k[0];')
     source = source.replace('initializer Init {', 'initializer Init { const array[int, 2] k = {1, 2};')
     _check(tmp_path, backend, layout, source, 3.0)
+
+
+_MATRIX_OUTPUT = (
+    "function Matrix() -> (array[real, {2, 2}] o) { o = {{1.0, 2.0}, {3.0, 4.0}}; }"
+)
+
+
+@pytest.mark.parametrize("backend,layout", CONFIGS)
+@pytest.mark.parametrize("functions,expression,offset", [
+    pytest.param(
+        _MATRIX_OUTPUT + " function Pick() -> (real r) {"
+        " array[real, {2, 2}] q = Matrix(); r = q[1, 0]; }",
+        "v + Pick()", 3.0, id="nested-matrix-output"),
+    pytest.param(
+        _MATRIX_OUTPUT + " function Copy() -> (array[real, {2, 2}] o) { o = Matrix(); }"
+        " function Pick() -> (real r) { array[real, {2, 2}] q = Copy(); r = q[1, 0]; }",
+        "v + Pick()", 3.0, id="three-deep-matrix-output"),
+    pytest.param(
+        "function F(real a) -> (real r) { array[real, {2, 2}] q;"
+        " q[0, 0] = 1.0; q[0, 1] = a; q[1, 0] = 3.0; q[1, 1] = 4.0; r = a + 1.0; }",
+        "F(v)", 1.0, id="dead-matrix-element-stores"),
+    pytest.param(
+        "function F(real a) -> (real r) {"
+        " const array[real, {2, 2}] q = {{1.0, 2.0}, {3.0, 4.0}}; r = a + q[0, 1]; }",
+        "F(v)", 2.0, id="dead-local-constant-matrix"),
+])
+def test_dead_inlined_matrix_bindings_do_not_reach_emission(
+        tmp_path, monkeypatch, backend, layout, functions, expression, offset):
+    _skip_cbt_without_avx512(layout)
+    source = program(f"f.out[x, y | 1] = {expression};", functions=functions)
+    expected = np.broadcast_to(V + offset, (NY, NX))
+    flags = f"--storage-layout {layout}" if layout else ""
+    for mode, extra in [("default", ""), ("plain", " --no-slice-simplify --no-scalar-cse")]:
+        monkeypatch.setenv("GELBC_EXTRA", flags + extra)
+        assert _run(tmp_path / mode, backend, source).tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("backend,layout", CONFIGS)
+def test_dead_inlined_local_preserves_random_stream(tmp_path, monkeypatch, backend, layout):
+    _skip_cbt_without_avx512(layout)
+    inlined = program(
+        "real a = F(v); f.out[x, y | 1] = a + random();",
+        functions="function F(real a) -> (real r) {"
+                  " real draw = random(); real unused = 2.0 * draw; r = a + 1.0; }",
+    )
+    written = program("real draw = random(); f.out[x, y | 1] = (v + 1.0) + random();")
+    flags = f"--storage-layout {layout}" if layout else ""
+    for mode, extra in [("default", ""), ("plain", " --no-slice-simplify --no-scalar-cse")]:
+        monkeypatch.setenv("GELBC_EXTRA", flags + extra)
+        actual = _run(tmp_path / (mode + "-inlined"), backend, inlined, seed=42)
+        expected = _run(tmp_path / (mode + "-written"), backend, written, seed=42)
+        assert actual.tobytes() == expected.tobytes()

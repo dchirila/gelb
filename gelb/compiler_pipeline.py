@@ -121,6 +121,7 @@ PIPELINE_PASS_SPECS: tuple[PipelinePassSpec, ...] = (
     PipelinePassSpec("fold_constants_after_inlining", "2b", "Fold newly exposed constants", _LOWERING,
                      capture_stage="constant_folding_after_inlining"),
     PipelinePassSpec("validate_division_by_zero_after_inlining", "2b", "Check exposed divisors", _LOWERING),
+    PipelinePassSpec("eliminate_dead_stores", "2b", "Remove dead inlined temporaries", _LOWERING),
     PipelinePassSpec("hoist_intrinsic_args", "2b", "Bind intrinsic arguments", _LOWERING,
                      capture_stage="intrinsic_arg_hoisting"),
     PipelinePassSpec("collinearity_rewrite", "2b", "Rewrite collinear lattice operations", _LOWERING,
@@ -628,6 +629,10 @@ def compile_source(
 
         ast = validate_division_by_zero(ast)
         record("validate_division_by_zero_after_inlining")
+
+        from gelb.midware.DeadStoreElimination import eliminate_dead_stores
+        eliminate_dead_stores(ast)
+        record("eliminate_dead_stores")
 
         from gelb.midware.IntrinsicArgHoisting import hoist_intrinsic_args
         hoist_intrinsic_args(ast)
