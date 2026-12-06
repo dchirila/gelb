@@ -237,6 +237,18 @@ streamlines, vorticity, particle animation).  Pass ``--no-gui`` or
 ``-o`` to run it headless; that mode is used throughout this tutorial
 to generate the committed figures under ``docs/user/figures/``.
 
+For a 3-D field, ``gelb-view`` displays one slice at a time. To explore the
+whole volume, open the output file in ParaView with its NetCDF reader.
+The CF-1.6 metadata identifies the coordinates and time steps. Use the
+time slider to follow the simulation, render a volume or isosurface, or
+combine vector components to draw 3-D streamlines.
+
+ParaView 5.11.2's NetCDF reader cannot load a file containing a 64-bit
+integer gauge (``int`` or ``int64``) reliably, even for its other fields.
+Use ``gelb-view`` for these files, or declare the gauge as ``int32`` if its
+values fit and the file is intended for ParaView. The same reader can
+display signed ``int8`` values as unsigned.
+
 The ``source`` subcommand visualises both the geometry (per-cell
 node-class heatmap) and the per-block read/write stencils from a
 ``.gelb`` source file.  Four render modes (``geo``, ``algo``,

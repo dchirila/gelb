@@ -39,6 +39,7 @@ The SoftwareX paper's Section 3 ("Illustrative examples"), run with the programs
 - **Type safety**: Advanced type system with compile-time range validation
 - **Extensible**: Open-source framework with clean architecture
 - **Multiple backends**: serial CPU Fortran (educational reference), portable-SIMD C++ via Google Highway (`cpu_highway`, OpenMP-parallel), and GPU CUDA C++ (`gpu_cuda_cpp`, nvcc)
+- **NetCDF-4 output**: View all gauge types in gelb-view. View 3-D volumes with a time slider in ParaView when the gauge fields are floating-point or 32-bit integers.
 - **IDE Support**: VSCode extension with syntax highlighting and code snippets
 
 ## Core Concepts

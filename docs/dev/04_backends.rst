@@ -29,8 +29,9 @@ The three generators
    single-threaded Fortran 90 program (``.f90``).
    :source:`gelb/backends/fortran/common.py` holds the timing and
    throughput report lines and
-   :source:`gelb/backends/fortran/line_formatter.py` splits lines
-   longer than 132 characters at token boundaries.  This is the only
+   :source:`gelb/backends/fortran/line_formatter.py` wraps statements
+   at 132 UTF-8 bytes, using character-literal continuations for long strings.
+   This is the only
    backend that supports ``--output-mode stdout`` (checked in
    ``gelbc.py`` and in ``gelb/scripts/gelb-run``).
 

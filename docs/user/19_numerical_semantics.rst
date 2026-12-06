@@ -309,6 +309,22 @@ native compiler would reject (see *Constant folding*).
    IEEE value) and by ``gelb/tests/unit/midware/test_nonfinite_folding.py``
    (the folded special values reach the output on three backends).
 
+NetCDF gauge fields
+-------------------
+
+Real gauge outputs (``real``, ``real64``, and ``real32``) declare NaN as
+their NetCDF ``_FillValue``. Readers mask NaN cells and preserve finite
+outputs, including values equal to the NetCDF default fill.
+
+Integer and boolean outputs omit ``_FillValue`` because every stored bit
+pattern can represent data. ``gelb-view`` reads integer fields without
+implicit fill masking and respects explicit fill and missing-value
+attributes. Other readers, including ``ncdump`` and netCDF4-python with
+its default masking, can display a valid integer as missing when it
+equals the NetCDF default: -9223372036854775806 for ``int`` or ``int64``,
+-2147483647 for ``int32``, -32767 for ``int16``, and -127 for ``int8``.
+Use ``ds.set_auto_mask(False)`` in netCDF4-python to read the raw values.
+
 What the optimizer promises
 ===========================
 
