@@ -85,6 +85,17 @@ def _compile_and_run(gelb_code, num_timesteps, write_every=None,
 # Test programs (integer-exact)
 # ---------------------------------------------------------------------------
 
+_RANDOM_DRAWS = """
+simulation_description("random seed test");
+global_constants { const int N = 16; }
+lattices { lattice f(1, 1, real, N, false); }
+initializer Init { f.out[x | 0] = random(); }
+dynamic Hold { f.out[x | 0] = f.in[x | 0]; }
+gauge Out -> (real v) { v = f.in[x | 0]; }
+node_classes { node_class BULK(Init, Hold, Out); }
+geometry { nodes[:] = BULK; }
+"""
+
 _SET_TO_ONE = """\
 simulation_description("1D set to one");
 lattices { lattice f(1, 1, int, 32, false); }
@@ -365,16 +376,7 @@ class TestCPUSerialE2E:
         """Two runs of a program using random() with the same fixed
         ``random_seed`` must produce bit-identical output, while two
         runs with no seed (system-clock seeded) are allowed to drift."""
-        gelb_code = """
-        simulation_description("random seed test");
-        global_constants { const int N = 16; }
-        lattices { lattice f(1, 1, real, N, false); }
-        initializer Init { f.out[x | 0] = random(); }
-        dynamic Hold { f.out[x | 0] = f.in[x | 0]; }
-        gauge Out -> (real v) { v = f.in[x | 0]; }
-        node_classes { node_class BULK(Init, Hold, Out); }
-        geometry { nodes[:] = BULK; }
-        """
+        gelb_code = _RANDOM_DRAWS
         a = _compile_and_run(gelb_code, num_timesteps=1, random_seed=12345)
         b = _compile_and_run(gelb_code, num_timesteps=1, random_seed=12345)
         np.testing.assert_array_equal(a['v'], b['v'])
@@ -385,3 +387,22 @@ class TestCPUSerialE2E:
         assert not np.array_equal(a['v'], c['v']), (
             'different seeds produced identical PRNG streams'
         )
+
+    def test_first_draws_use_the_full_seed(self):
+        from itertools import combinations
+
+        seeds = (1, 2, 3, 7, 79776, 180320, 6371, 288803, 0,
+                 2**51 + 2**21, 5, 2**32 + 5, -7, 2**63 - 1, -2**63)
+        streams = {}
+        for seed in seeds:
+            draws = _compile_and_run(_RANDOM_DRAWS, 1, random_seed=seed)['v']
+            repeat = _compile_and_run(_RANDOM_DRAWS, 1, random_seed=seed)['v']
+            np.testing.assert_array_equal(draws, repeat)
+            streams[seed] = draws
+        assert len({stream.tobytes() for stream in streams.values()}) == len(seeds)
+        for a, b in combinations((1, 2, 3, 7), 2):
+            assert np.any(np.abs(streams[a][:2] - streams[b][:2]) >= 1e-3), (a, b)
+
+    def test_clock_seeded_draws_are_in_range(self):
+        draws = _compile_and_run(_RANDOM_DRAWS, 1)['v']
+        assert np.all((0 <= draws) & (draws < 1))
