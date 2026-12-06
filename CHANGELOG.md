@@ -32,6 +32,10 @@ versions follow upstream end of life and can change in any release.
 
 ### Changed
 
+- Fortran programs that call `random()` now mix the full 64-bit seed before
+  initializing the generator. Seeded streams differ from earlier releases;
+  runs with the same seed remain repeatable within a backend.
+
 - Reject three- and four-dimensional array literals with a source location
   in every compiler profile.
 
@@ -90,6 +94,14 @@ versions follow upstream end of life and can change in any release.
   type, and so do `real` and `real64`.
 
 ### Fixed
+
+- Nearby Fortran seeds such as `1`, `2`, and `3` produce distinct initial
+  draws. Signed 64-bit seeds compile without `-fno-range-check` and retain
+  their high bits under `gelb-run`.
+- The TRT Poiseuille example applies its body force once. This removes the
+  9.6% velocity excess and restores second-order convergence of the raw
+  velocity to the analytical parabola. The midpoint velocity agrees to
+  round-off at steady state.
 
 - Real NetCDF gauge fields use NaN as their fill value, preserving finite
   values that match the NetCDF default fill. The viewer displays integer

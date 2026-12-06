@@ -564,7 +564,9 @@ different thread count, storage layout, SIMD width or backend draws a
 different stream (each backend has its own generator: xoshiro256+ on
 ``cpu_highway``, one vector of lanes per draw; cuRAND's XORWOW per
 thread on ``gpu_cuda_cpp``; Fortran's ``random_number`` on
-``cpu_fortran_serial``).
+``cpu_fortran_serial``). The Fortran backend mixes the supplied or clock-derived
+64-bit seed before calling ``random_seed``, so nearby seeds select distinct
+streams and their high bits are preserved.
 
 .. note::
 
