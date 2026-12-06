@@ -777,3 +777,36 @@ def test_matmul_slice_vectors(tmp_path, backend, layout, strict, role, form):
     expected = matrix @ (-values if form == 'negated' else values)
     for j in range(size):
         _assert_last_step(data, f'p{j}', expected[j])
+
+
+@pytest.mark.parametrize("backend,layout", CONFIGS)
+def test_mixed_numeric_literal_values(tmp_path, backend, layout):
+    _skip_cbt_without_avx512(layout)
+    source = """
+    simulation_description("Mixed numeric literals");
+    global_constants { const array[real, {2, 3}] M = {{2, 0.5, 0}, {0, 0, 1}};
+                       const array[real32, 2] F = {1, real32(0.25)}; }
+    lattices { lattice f(1, 3, real, 8, true); }
+    initializer I { f.out[x | :] = real(x) + 0.5; }
+    dynamic D { f.out[x | :] = f.in[x | :]; }
+    gauge G -> (real m, real v) {
+        real a = f.in[x | 0];
+        array[real, 3] p = f.in[x | :];
+        array[real, 2] r = matmul(M, p);
+        array[real, 3] w = {2, a, 0};
+        m = r[0]; v = w[1] + F[1];
+    }
+    node_classes { node_class Bulk(I,D,G); }
+    geometry { nodes[:] = Bulk; }
+    """
+    data = _run(tmp_path / "run", backend, source, layout)
+    cells = np.arange(8) + 0.5
+    np.testing.assert_array_equal(data["m"][-1], 2.5 * cells)
+    np.testing.assert_array_equal(data["v"][-1], cells + 0.25)
+    if backend == "cpu_fortran_serial":
+        generated = _source(tmp_path / "emit", source, backend)
+        assert "reshape((/int(" not in generated
+        path = tmp_path / "generated.f90"
+        path.write_text(generated)
+        flags = subprocess.check_output(["nf-config", "--fflags"], text=True).split()
+        subprocess.run(["gfortran", "-fsyntax-only", *flags, str(path)], cwd=tmp_path, check=True)

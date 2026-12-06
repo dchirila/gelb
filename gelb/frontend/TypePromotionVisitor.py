@@ -491,27 +491,14 @@ class TypePromotionVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         return self._handle_array_literal(node, ast_root_node)
     
     def _handle_array_literal(self, node, ast_root_node):
-        """
-        Handle type promotion in array literals.
-        All elements are promoted to a common type.
-        """
-        # Visit all elements first
-        if hasattr(node, 'value') and hasattr(node.value, 'elements'):
-            for i, elem in enumerate(node.value.elements):
-                node.value.elements[i] = self.visit(elem, ast_root_node)
-            
-            # Find common type among all elements
-            # For simplicity, we'll use the array's inferred type
-            if hasattr(node, 'inferred_type') and isinstance(node.inferred_type, ArrayDataType_N):
-                target_type_name = node.inferred_type.element_dtype
-                
-                # Promote each element if needed
-                for i, elem in enumerate(node.value.elements):
-                    if hasattr(elem, 'inferred_type'):
-                        elem_type = elem.inferred_type
-                        if self._needs_promotion(elem_type, target_type_name):
-                            node.value.elements[i] = self._create_promotion(elem, target_type_name)
-        
+        rows = node.value.elements if isinstance(node, Array2DLiteral_N) else [node]
+        inferred = getattr(node, 'inferred_type', None)
+        for row_index, row in enumerate(rows):
+            for index, leaf in enumerate(row.value.elements):
+                leaf = self.visit(leaf, ast_root_node)
+                if inferred is not None and self._needs_promotion(leaf.inferred_type, inferred.element_dtype):
+                    leaf = self._create_promotion(leaf, inferred.element_dtype)
+                row.value.elements[index] = leaf
         return node
 
     # Intrinsic function calls
