@@ -28,6 +28,15 @@ versions follow upstream end of life and can change in any release.
 
 ### Changed
 
+- Reject three- and four-dimensional array literals with a source location
+  in every compiler profile.
+
+- Require explicit conversions such as `int(...)`, `real(...)` or `bool(...)`
+  when combining boolean and numeric elements in an array literal.
+
+- Require distinct destructuring targets for function calls and arrays.
+  Each array element must satisfy the scalar assignment rule for its target.
+
 - `upstream_dfs` and `bounce_back_dfs` return arrays of the lattice's
   element type. A `dot_prod` of a streamed `real32` lattice with
   `real32` weights now computes in binary32.
@@ -77,6 +86,18 @@ versions follow upstream end of life and can change in any release.
   type, and so do `real` and `real64`.
 
 ### Fixed
+
+- Infer a common numeric type across all elements of vector and matrix
+  literals, preserving fractional values in literals such as `{2, 0.5, 0}`
+  on Fortran. Length-one vector elements also work inside matrix rows.
+
+- Fold element-wise `+`, `-`, `*`, `/`, `^` and negation on constant
+  vectors and matrices, including `inverse(2.0 * M)` and
+  `determinant(M + M)`. Diagnose zero divisors and integer zero raised to
+  a negative power element by element, including broadcast operands.
+
+- Support one-dimensional array destructuring on Highway and CUDA.
+  Assignments such as `{a, b} = {b, a};` now swap values on every backend.
 
 - Preserve simultaneous whole-array assignment when the right-hand side
   reads another index through a reduction, element or slice selection, or

@@ -135,7 +135,11 @@ Frontend
    and checked by one rule, whether it is a declaration's initializer,
    a call's argument stored in its parameter, or a destructuring call's
    output stored in its target (recorded as ``output_stores`` for the
-   inliner).
+   inliner). Array destructuring requires distinct scalar targets and checks
+   each element against its target. The same distinct-name rule applies to calls.
+   For one- and two-dimensional literals, inference coerces length-one vector
+   leaves to scalars, rejects mixed boolean and numeric leaves, and computes
+   the common numeric type across all rows. Promotion converts each leaf.
 ``canonicalize_types``
    :source:`gelb/frontend/ASTInvariantValidator.py` attaches immutable
    :source:`gelb/gelb_ast/CanonicalType.py` metadata after type validation.
@@ -247,7 +251,10 @@ and function declaration order therefore leave emitted temporary names unchanged
    its names dropped where nothing reads them; an error found in
    inlined code names the calls. Constant selections retain the array
    element width and selected shape; 2-D ``sum`` folds row by row, left
-   to right. Folded indices on array reads and stores are checked against
+   to right. Constant arrays support element-wise arithmetic and negation,
+   retaining their element width. Division checks every denominator, and
+   integer powers check zero bases against their corresponding exponents.
+   Folded indices on array reads and stores are checked against
    declared extents after inlining. Unread inliner array copies are pruned;
    block-local constant declarations stay. Overflowing narrow-real
    conversions fold to signed infinities, while finite standalone
@@ -325,7 +332,12 @@ its unchanged Stage-2 AST and independent whole-array lowering.
 Diagnostics, program analysis, ``--stencils`` and ``--show-mapping`` stop
 before this preparation.
 
-``desugar_local_array_slices`` first replaces constant-bound, one-dimensional
+``lower_array_destructuring`` first evaluates each one-dimensional array RHS
+once in a registered block-local ``gelb_destr_k`` temporary. It reads each
+element into its target with the appropriate scalar conversion. Saving the
+RHS first preserves simultaneous assignment when targets also occur in it.
+
+``desugar_local_array_slices`` then replaces constant-bound, one-dimensional
 local-array slice reads with typed literals of scalar element selections.
 The explicit stack visits value expressions in initializers, dynamics and
 gauges, leaving scalar selections and the left side of array writes intact.
