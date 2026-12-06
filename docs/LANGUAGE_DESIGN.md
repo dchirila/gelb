@@ -234,20 +234,21 @@ a single statement. The RHS may be either:
 - The RHS array length must be a **compile-time constant**, and must
   match the number of targets exactly. A mismatch is a frontend type
   error.
-- All targets must share the same scalar type as the array elements.
-  Mixed-type destructuring (e.g. `{int_a, real_b} = {1, 2.5}`) is not
-  supported in v1; use explicit casts on the RHS elements
-  (`{a, b} = {1.0, real(2)}`) if needed.
-- Only **1D arrays** can be destructured. 2D-and-higher destructuring
-  is out of scope for v1.
+- Targets must be distinct for both array and function-call destructuring.
+- Only a one-dimensional array can be destructured. Each element must be
+  storable in its corresponding scalar target under the ordinary assignment
+  rules. Targets can have different scalar types.
+- All right-hand values are evaluated before any target is written.
+  Consequently, `{a, b} = {b, a};` exchanges the two values on every backend.
 
-**Implementation note**: For function-call destructuring, the inliner
-expands the function body inline with the targets bound directly. For
-array-literal destructuring, each target gets the corresponding
-element as a constant. For non-literal array RHS (variable, slice,
-expression), the backend uses Fortran's `associate` construct to bind
-the result to a temporary alias once and read element-wise from it,
-avoiding repeated evaluation of the expression.
+Fortran uses `associate` for a non-literal RHS or when a later literal
+element reads an earlier target. Highway and CUDA lower the RHS to a
+local array before the scalar stores.
+
+Array literals have at most two dimensions. Numeric literals use the common type of all
+their elements, regardless of order. A length-one vector used as an
+element contributes its scalar value. Convert explicitly to combine
+boolean and numeric values in a literal.
 
 ## File and Program Naming
 

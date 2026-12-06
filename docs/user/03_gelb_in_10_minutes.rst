@@ -403,6 +403,11 @@ and a destructuring call stores its outputs in its targets once the
 body is done, so ``{w, q} = Two(w);`` computes both outputs from the
 ``w`` passed in.
 
+Targets of a destructuring assignment must be distinct. For a one-dimensional
+array, each element follows the scalar assignment rule for its target.
+All elements are evaluated before any target is written, so
+``{a, b} = {b, a};`` swaps the values on every backend.
+
 Functions can call other functions, but **not recursively** (the
 compiler detects direct and indirect recursion and rejects it).  A
 function is called from ``initializer``, ``dynamic``, ``gauge`` and
@@ -531,7 +536,11 @@ variable.  To keep an expression in single precision, write
 3.0;`` in ``global_constants``).  The full promotion table,
 including what the intrinsics return, is in :doc:`19_numerical_semantics`.
 
-An element of a one-dimensional ``{...}`` literal may be a scalar or a
+Array literals have at most two dimensions. Numeric leaves share a common
+type regardless of order: ``{2, 0.5, 0}`` contains three real values.
+Use an explicit conversion when combining boolean and numeric values.
+
+A leaf of a one- or two-dimensional literal may be a scalar or a
 one-dimensional array of length one. The latter contributes its sole
 scalar value, preserving its element type: ``{a1, 5.0}`` has the same
 values as ``{a1[0], 5.0}`` when ``a1`` has length one. Longer arrays and
