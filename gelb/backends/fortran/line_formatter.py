@@ -1,9 +1,7 @@
 """Post-processing formatter for Fortran free-form source code.
 
-Ensures every line respects the 132-character limit by splitting long lines
-at token boundaries.  The formatter is Fortran-aware: it never breaks number
-literals (including exponent signs like ``1.5d-10``), string literals,
-identifiers, or multi-character operators.
+Ensures every line respects the 132-byte limit by splitting long lines
+at token boundaries. Long strings use character-literal continuations.
 
 Usage::
 
@@ -88,11 +86,6 @@ def _score_before(token):
 # Continuation joining
 # ---------------------------------------------------------------------------
 
-def _is_omp_directive(line):
-    """Return True if *line* is an OpenMP sentinel (``!$omp``)."""
-    return line.lstrip().lower().startswith('!$omp')
-
-
 def _join_continuations(lines):
     """Join physical continuation lines back into logical lines.
 
@@ -109,9 +102,8 @@ def _join_continuations(lines):
     for raw in lines:
         rstripped = raw.rstrip()
 
-        # OpenMP directives have their own continuation syntax --
-        # do not merge them with surrounding lines.
-        if _is_omp_directive(raw):
+        # Comments (including OpenMP directives) are separate physical lines.
+        if raw.lstrip().startswith('!'):
             if buf is not None:
                 logical.append(buf)
                 buf = None
@@ -148,71 +140,74 @@ def _leading_indent(line):
 
 
 def _split_line(line, max_len):
-    """Split one logical *line* into physical lines of <= *max_len* chars.
+    """Split one logical *line* into physical lines of <= *max_len* bytes.
 
     Returns a list of strings (without trailing newlines).
     """
-    if len(line) <= max_len:
+    if len(line.encode('utf-8')) <= max_len:
         return [line]
 
-    # Continuation indent is fixed for all continuation lines of this
-    # logical line -- based on the *original* indent, not the current
-    # fragment.  This prevents unbounded indent growth.
     indent = _leading_indent(line)
-    cont_indent = indent + 4
-    cont_prefix = ' ' * cont_indent + '&'
-
+    # Leave space for a complete UTF-8 character and both continuation
+    # markers even when the input is deeply indented.
+    prefix = ' ' * min(indent, max(0, max_len - 6))
+    cont_prefix = ' ' * min(indent + 4, max(0, max_len - 6)) + '&'
+    tokens = _tokenize(line[indent:])
     result = []
-    remaining = line
-    while len(remaining) > max_len:
-        tokens = _tokenize(remaining)
-        if not tokens:
-            result.append(remaining)
-            remaining = ''
-            break
-
-        # Build cumulative column positions for each token boundary.
-        col = 0
-        positions = []
-        for tok in tokens:
-            col += len(tok)
-            positions.append(col)
-
-        # Find the best split point.
-        usable = max_len - 2       # room for ' &'
-        best_idx = -1
+    while len((prefix + ''.join(tokens)).encode('utf-8')) > max_len:
+        col = len(prefix)
+        best = 0
         best_score = -1
-        for i in range(len(tokens) - 1):
-            if positions[i] > usable:
+        for i, token in enumerate(tokens[:-1]):
+            col += len(token.encode('utf-8'))
+            if col > max_len - 2:
                 break
-            score = max(_score_after(tokens[i]),
-                        _score_before(tokens[i + 1]))
+            following = tokens[i + 1]
+            # A normalized continuation leaves a blank at the split. Score
+            # the same opening parenthesis on a second formatting pass.
+            if following.isspace() and i + 2 < len(tokens):
+                following = tokens[i + 2]
+            score = max(_score_after(token), _score_before(following))
             if score >= best_score:
+                best = i + 1
                 best_score = score
-                best_idx = i
 
-        # Check whether the proposed split makes progress.  If the
-        # non-whitespace content before the split is empty, we'd just
-        # be peeling off the continuation prefix -- leading to an
-        # infinite loop.  Fall back to force-split in that case.
-        use_force = (best_idx < 0)
-        if not use_force:
-            first_part = ''.join(tokens[:best_idx + 1]).rstrip()
-            if not first_part:
-                use_force = True
+        if best:
+            result.append(prefix + ''.join(tokens[:best]).rstrip() + ' &')
+            tokens = tokens[best:]
+            if tokens and tokens[0].isspace():
+                tokens.pop(0)
+        else:
+            # The first token alone fills the line. Continue inside it until
+            # its tail and a closing delimiter or continuation marker fit.
+            token = tokens[0]
+            quote = token[0] if token[0] in ("'", '"') else None
+            start = 0
+            while True:
+                budget = max_len - len(prefix) - 1
+                end = start
+                while end < len(token) - 1:
+                    width = 1
+                    if quote and 0 < end < len(token) - 2 and token.startswith(quote * 2, end):
+                        width = 2
+                    size = len(token[end:end + width].encode('utf-8'))
+                    if size > budget:
+                        break
+                    budget -= size
+                    end += width
+                if end == start:
+                    raise ValueError('Line limit too small for a continued token')
+                result.append(prefix + token[start:end] + '&')
+                prefix = cont_prefix
+                start = end
+                tail = token[start:]
+                if (len((prefix + tail).encode('utf-8')) <= max_len - 2 or
+                        len((prefix + tail + ''.join(tokens[1:])).encode('utf-8')) <= max_len):
+                    tokens[0] = tail
+                    break
+        prefix = cont_prefix
 
-        if use_force:
-            # Force split at usable limit.
-            result.append(remaining[:usable] + ' &')
-            remaining = cont_prefix + remaining[usable:].lstrip()
-            continue
-
-        rest_part = ''.join(tokens[best_idx + 1:]).lstrip()
-        result.append(first_part + ' &')
-        remaining = cont_prefix + rest_part
-
-    if remaining:
-        result.append(remaining)
+    result.append(prefix + ''.join(tokens))
     return result
 
 

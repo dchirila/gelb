@@ -14,6 +14,7 @@ from gelb.frontend.constant_overrides import parse_overrides
 from gelb.compiler_pipeline import (
     PipelineOptions, PipelineProfile, compile_source, build_backend_context,
 )
+from gelb.tests.integration._toolchain import requires_compiler
 from gelb.tests.test_utils import minimal_gelb_program_1d
 from gelb.midware.geometry import resolve_geometry
 from gelb.frontend.ASTInvariantValidator import check_stage2
@@ -1692,3 +1693,29 @@ def test_unrolled_int64_minimum_matches_plain_build(tmp_path, monkeypatch, backe
             assert syntax.returncode == 0, syntax.stdout + syntax.stderr
     for name in ('value', 'control'):
         assert results[0][name].tobytes() == results[1][name].tobytes()
+
+
+@requires_compiler
+def test_long_output_path_and_description(tmp_path):
+    import shlex
+    import subprocess
+
+    import netCDF4
+    from click.testing import CliRunner
+    from gelb.gelbc import cli
+    from gelb.tests.integration._toolchain import NC_FFLAGS, NC_FLIBS
+
+    description = "A researcher's grid — " + " cells 漢 & " * 16 + "end"
+    program = tmp_path / 'model.gelb'
+    program.write_text(minimal_gelb_program_1d(description=description))
+    output = tmp_path / ('grid ' + 'x' * 146 + '.nc')
+    source = tmp_path / 'output.f90'
+    result = CliRunner().invoke(cli, [str(program), '-b', 'cpu_fortran_serial',
+                                      '--nc-output', str(output), '-o', str(source)])
+    assert result.exit_code == 0, result.output
+    exe = tmp_path / 'simulation'
+    subprocess.run(['gfortran', *shlex.split(NC_FFLAGS), str(source),
+                    *shlex.split(NC_FLIBS), '-o', str(exe)], cwd=tmp_path, check=True)
+    subprocess.run([exe], cwd=tmp_path, check=True)
+    with netCDF4.Dataset(output) as ds:
+        assert ds.description == description
