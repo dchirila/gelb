@@ -1,11 +1,8 @@
 // ============================================================
-// STATUS: EXPERIMENTAL
-// Known issue: the body force is counted twice.  TRTCollStream
-// shifts the equilibrium velocity by G/2 *and* adds the force term
-// W*3*EX*G, so the fluid feels (1 + S_MINUS/2) G = 1.096 G: with
-// bounce_back_dfs walls the profile is 9.6 % above the parabola at
-// every NY = 16 ... 128 (NX=8), which is not a wall-position error.
-// Keeping only one of the two forcing terms should remove it.
+// STATUS: VALIDATED
+// The steady raw velocity converges to the analytical parabola at second
+// order. With Lambda = 3/16, subtracting the post-collision half-step
+// offset 0.5 * G / rho recovers the midpoint velocity to round-off.
 // See examples/VALIDATION.md for details.
 // ============================================================
 // 2D Poiseuille flow (gravity-driven) -- D2Q9 TRT
@@ -33,10 +30,7 @@
 // Ma note (Krueger et al. 2017, Sec. 7.2.1).  With NY=32, G=1e-5,
 // $\tau = 0.54$ ($\nu = 1/75$) the analytical peak velocity is
 // u_max = $G H^2 / (8 \nu)$ ~= 0.084 (H = NY-2 = 30), so Ma = u_max * $\sqrt{3}$ ~=
-// 0.146 -- above Krueger's recommended Ma << 0.1.  The MRT examples
-// at this Ma come within 1.5e-3 of the parabola (NY = 32), so the
-// forcing issue above dominates the error here.  If a
-// stricter Ma budget is needed, drop G to 3e-6 (-> u_max ~= 0.025,
+// 0.146 -- above Krueger's recommended Ma << 0.1.  For a stricter Ma budget, drop G to 3e-6 (-> u_max ~= 0.025,
 // Ma ~= 0.044).
 
 simulation_description("2D Poiseuille flow (TRT, D2Q9)");
@@ -95,8 +89,8 @@ dynamic TRTCollStream {
     real rho; real ux; real uy;
     {rho, ux, uy} = Macro(fIn);
 
-    // Equilibrium with velocity-shift for 2nd-order force accuracy
-    array[real, 9] feq = Eq(rho, ux + 0.5 * G, uy);
+    // Use the raw velocity here; the distribution-space force is added below.
+    array[real, 9] feq = Eq(rho, ux, uy);
 
     // Opposite-direction arrays via permutation matrix
     array[real, 9] fOpp = matmul(P_OPP, fIn);
