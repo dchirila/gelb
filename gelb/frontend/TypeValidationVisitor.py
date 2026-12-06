@@ -680,32 +680,19 @@ class TypeValidationVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         return self._validate_array_literal(node, ast_root_node)
     
     def _validate_array_literal(self, node, ast_root_node):
-        """
-        Validate that all elements in array literal have same type.
-        After promotion, all elements should have been promoted to common type.
-        """
-        # Visit all elements
-        if hasattr(node, 'value') and hasattr(node.value, 'elements'):
-            for elem in node.value.elements:
-                self.visit(elem, ast_root_node)
-            
-            # After promotion, all elements should have same type
-            if len(node.value.elements) > 1 and hasattr(node, 'inferred_type'):
-                expected_type = None
-                if isinstance(node.inferred_type, ArrayDataType_N):
-                    expected_type = node.inferred_type.element_dtype
-                
-                # Check all elements match expected type
-                for i, elem in enumerate(node.value.elements):
-                    if hasattr(elem, 'inferred_type'):
-                        elem_type_name = self._get_type_name(elem.inferred_type)
-                        if expected_type and elem_type_name != expected_type:
-                            raise GeLBExTypeError(
-                                elem,
-                                f"Array element at index {i} has type '{elem_type_name}', expected '{expected_type}'",
-                                f"All array elements must have the same type"
-                            )
-        
+        rows = node.value.elements if isinstance(node, Array2DLiteral_N) else [node]
+        inferred = getattr(node, 'inferred_type', None)
+        for row_index, row in enumerate(rows):
+            for index, leaf in enumerate(row.value.elements):
+                self.visit(leaf, ast_root_node)
+                if inferred is None or not hasattr(leaf, 'inferred_type'):
+                    continue
+                actual = self._get_type_name(leaf.inferred_type)
+                if actual != inferred.element_dtype:
+                    pos = f"[{row_index}, {index}]" if isinstance(node, Array2DLiteral_N) else index
+                    raise GeLBExTypeError(
+                        leaf, f"Array element at index {pos} has type '{actual}', expected '{inferred.element_dtype}'",
+                        "All array elements must have the same type")
         return node
 
     # Intrinsic function calls

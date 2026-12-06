@@ -3,14 +3,14 @@
 from gelb.frontend.ASTBaseVisitor import ASTBaseVisitor
 from gelb.frontend.ImplicitsRefsClashPreventerVisitor import reference_position
 from gelb.frontend.implicit_symbols import DIMENSION_CONSTANT_NAMES
-from gelb.frontend.visitor_mixins import BinaryOperationMixin, ArrayLiteralProcessingMixin, ProgramTraversalMixin
+from gelb.frontend.visitor_mixins import BinaryOperationMixin, ProgramTraversalMixin
 from gelb.gelb_ast.ASTNodes import *
 from gelb.frontend.type_rules import arithmetic_result_type, common_type
 from gelb.midware.ast_eval import _typed, collect_lattice_info, eval_const_expr, nonfatal_evaluation, plain
 from gelb.utils.exceptions import *
 
 
-class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralProcessingMixin, ProgramTraversalMixin):
+class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ProgramTraversalMixin):
     """
     Concrete visitor for inferring types of all expression elements in the AST.
     
@@ -122,34 +122,17 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
     # Array literal type inference
     
     def visitArray1DLiteral_N(self, node: Array1DLiteral_N, ast_root_node: Program_N):
-        """Infer type of 1D array literal from its elements."""
-        if not node.value.elements:
-            raise GeLBExTypeError(node, "Array literal cannot be empty",
-                                  "Array literals must contain at least one element.")
-        for i, element in enumerate(node.value.elements):
-            self.visit(element, ast_root_node)
-            dtype = element.canonical_type
-            if dtype is None or dtype.is_scalar or node is self._velocity_set:
-                continue
-            if dtype.dims != (1,):
-                raise GeLBExTypeError(element, "Non-scalar array element in a 1-D literal",
-                                      "An array element must have rank 1 and length 1.")
-            scalar = self._create_scalar_array_type(element.code_range, dtype.dtype)
-            node.value.elements[i] = TypePromotionNode_N(element.code_range, element, scalar)
-        return self._handle_array_literal_dimensions(node, ast_root_node, 1)
-    
-    def visitArray2DLiteral_N(self, node: Array2DLiteral_N, ast_root_node: Program_N):
-        """Infer type of 2D array literal from its structure."""
-        return self._process_array_literal(node, ast_root_node, 2)
-    
-    def visitArray3DLiteral_N(self, node: Array3DLiteral_N, ast_root_node: Program_N):
-        """Infer type of 3D array literal from its structure."""
-        return self._process_array_literal(node, ast_root_node, 3)
-    
-    def visitArray4DLiteral_N(self, node: Array4DLiteral_N, ast_root_node: Program_N):
-        """Infer type of 4D array literal from its structure."""
-        return self._process_array_literal(node, ast_root_node, 4)
-    
+        return self._infer_literal(node, ast_root_node, 1)
+
+    def visitArray2DLiteral_N(self, node, ast_root_node):
+        return self._infer_literal(node, ast_root_node, 2)
+
+    def visitArray3DLiteral_N(self, node, ast_root_node):
+        raise GeLBExTypeError(node, "Array literals have rank at most 2",
+                              "Use a one- or two-dimensional literal.")
+
+    visitArray4DLiteral_N = visitArray3DLiteral_N
+
     # Identifier type inference
     
     # Symbol tag classification for type inference.
@@ -270,18 +253,36 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ArrayLiteralPro
                 level = [e for literal in level
                          for e in literal.value.elements]
 
-    def _handle_array_literal_dimensions(self, node, ast_root_node, dimensions):
-        """Handle dimension-specific array literal processing."""
+    def _infer_literal(self, node, ast_root_node, dimensions):
+        rows = [node] if dimensions == 1 else node.value.elements
+        if not rows or any(not row.value.elements for row in rows):
+            raise GeLBExTypeError(node, "Array literal cannot be empty",
+                                  "Array literals must contain at least one element.")
         self._check_rectangular(node, dimensions)
-        # Get base type from first element (after recursive processing)
-        first_element = node.value.elements[0]
-        # Navigate to the deepest element based on dimensions
-        current = first_element
-        for _ in range(dimensions - 1):
-            current = current.value.elements[0]
-        
-        # Now current should have an inferred_type
-        base_type = self._get_base_scalar_type(current.inferred_type)
+        common = None
+        first_numeric_kind = None
+        for row in rows:
+            for index, leaf in enumerate(row.value.elements):
+                self.visit(leaf, ast_root_node)
+                dtype = leaf.canonical_type
+                if dtype and not dtype.is_scalar and node is not self._velocity_set:
+                    if dtype.dims != (1,):
+                        raise GeLBExTypeError(leaf, f"Non-scalar array element in a {dimensions}-D literal",
+                                              "An array element must have rank 1 and length 1.")
+                    scalar = self._create_scalar_array_type(leaf.code_range, dtype.dtype)
+                    leaf = TypePromotionNode_N(leaf.code_range, leaf, scalar)
+                    row.value.elements[index] = leaf
+                if node is self._velocity_set:
+                    continue
+                kind = self._get_base_scalar_type(leaf.inferred_type)
+                if common_type(kind, kind) is not None:
+                    if first_numeric_kind is None:
+                        first_numeric_kind = kind
+                    if (first_numeric_kind == 'bool') != (kind == 'bool'):
+                        raise GeLBExTypeError(leaf, "An array literal cannot mix bool and numeric elements",
+                                              "Convert explicitly with int(true), real(true) or bool(1).")
+                common = kind if row is rows[0] and index == 0 else common_type(common, kind)
+        base_type = common or self._get_base_scalar_type(rows[0].value.elements[0].inferred_type)
         if node is self._velocity_set:
             # The type promotion pass uses this common type for every axis.
             # Keep the first type as the fallback for invalid entries.

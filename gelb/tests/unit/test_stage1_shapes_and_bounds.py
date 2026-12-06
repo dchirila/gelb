@@ -76,7 +76,7 @@ def test_invalid_extent_is_rejected_before_use(extent):
         get_typed_ast(source(f'int n = 2; array[real, {extent}] unused; v = 1.0;'))
 
 
-@pytest.mark.parametrize('rank', [1, 2, 3, 4])
+@pytest.mark.parametrize('rank', [1, 2])
 def test_constant_array_indices_resolve_shapes(rank):
     literal = '{2, 3}'
     for _ in range(rank - 1):

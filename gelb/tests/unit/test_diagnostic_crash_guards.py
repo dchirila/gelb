@@ -58,9 +58,8 @@ def _gelbc(path, *, seed=1, machine=False):
 ])
 def test_matmul_invalid_ranks_are_located(profile, call, message):
     source = _program(
-        f"array[real, 2] r = {call}; v = r[0];",
-        constants=_MATRIX + "const array[real, 2] V = {1.0, 4.0};"
-        "const array[real, {2, 2, 2}] T = {{{1.0, 2.0}, {3.0, 4.0}}, {{5.0, 6.0}, {7.0, 8.0}}};",
+        "array[real, {2, 2, 2}] T; " f"array[real, 2] r = {call}; v = r[0];",
+        constants=_MATRIX + "const array[real, 2] V = {1.0, 4.0};",
     )
     with pytest.raises(GeLBExTypeError, match=message) as error:
         compile_source(source, profile)
