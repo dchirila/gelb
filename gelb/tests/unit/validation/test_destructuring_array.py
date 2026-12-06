@@ -199,3 +199,39 @@ class TestArrayDestructuringCodeGen:
         # references both targets.
         assert 'g_p' in fortran
         assert 'g_q' in fortran
+
+
+@pytest.mark.parametrize("profile", list(PipelineProfile))
+@pytest.mark.parametrize("body,message", [
+    ("real a; {a, a} = {1.0, 2.0};", "appears more than once"),
+    ("real a; array[real, 2] r = {1.0, 2.0}; {a, a} = r;", "appears more than once"),
+    ("int a; real b; {a, b} = {1.0, 2.0};", "type 'real'"),
+    ("bool a; real b; {a, b} = {1.0, 2.0};", "type 'real'"),
+    ("int a; bool b; {a, b} = {true, false};", "type 'bool'"),
+    ("array[real, 2] a; real b; {a, b} = {1.0, 2.0};", "is an array"),
+])
+def test_array_destructuring_checks_every_target(profile, body, message):
+    with pytest.raises(GeLBExTypeError, match=message) as error:
+        compile_source(_make_program(body), profile)
+    assert error.value._source_location()[0] > 0
+
+
+@pytest.mark.parametrize("rhs,temporary", [
+    ("{b, a + 1.0}", True), ("{b, a}", True), ("{a + 1.0, a}", True),
+    ("{1.0, 2.0}", False), ("{real(x) + 1.0, real(x) + 2.0}", False),
+])
+def test_fortran_destructuring_snapshots_later_reads(rhs, temporary):
+    text = _generate(_make_program("real a = real(x); real b = a + 1.0; {a, b} = " + rhs + ";"))
+    assert ("associate (gelb_destr_tmp =>" in text) == temporary
+
+
+@pytest.mark.parametrize("profile", list(PipelineProfile))
+@pytest.mark.parametrize("rhs", ["{1.0, 2.0, 3.0}", "Triple(1.0)"])
+def test_nonadjacent_destructuring_target_is_rejected(profile, rhs):
+    source = _make_program("real a; real b; {a, b, a} = " + rhs + ";") + """
+    function Triple(real x0) -> (real p, real q, real r) {
+        p = x0; q = x0; r = x0;
+    }
+    """
+    with pytest.raises(GeLBExTypeError, match="target 'a' appears more than once"):
+        compile_source(source, profile)

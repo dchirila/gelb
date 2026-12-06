@@ -2141,34 +2141,33 @@ class FortranCodeGenerator(FortranIdentifierScope):
         self._emit_destructuring_array(stmt, context)
 
     def _emit_destructuring_array(self, stmt, context):
-        """Emit a 1D-array destructuring.
-
-        For an array literal RHS, each element is assigned directly to
-        the corresponding target -- no temp needed.
-
-        For a non-literal RHS (variable, slice, expression), we first
-        copy the result to a temporary array to avoid recomputing the
-        expression for each target, then read element-wise from the temp.
-        """
+        """Evaluate the RHS before overwriting any target it still reads."""
         rhs = stmt.rhs
         targets = stmt.targets
+        def reads_written(element):
+            stack = [element]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, Identifier_N) and node.name in written:
+                    return True
+                if isinstance(node, Node_N):
+                    stack.extend(node.get_children())
+                elif isinstance(node, (list, tuple)):
+                    stack.extend(node)
+            return False
 
         if isinstance(rhs, Array1DLiteral_N):
-            # Direct element-wise assignment -- no temp.
-            for target, elem in zip(targets, rhs.value.elements):
-                ftarget = self._vname(target.name)
-                value_str = self._emit_expr(elem, context)
-                self._emit(f'{ftarget} = {value_str}')
-            return
+            written = set()
+            for target, element in zip(targets, rhs.value.elements):
+                if reads_written(element):
+                    break
+                written.add(target.name)
+            else:
+                for target, element in zip(targets, rhs.value.elements):
+                    self._emit(f'{self._vname(target.name)} = {self._emit_expr(element, context)}')
+                return
 
-        # Non-literal RHS: emit a temp + per-target reads.
-        # The temp is declared inline (Fortran 2008 supports block-local
-        # auto arrays -- but for portability we use a unique name and
-        # rely on the existing variable-declaration machinery).  Since
-        # the temp is short-lived and only used within this snippet, we
-        # use Fortran's "associate" construct to scope it locally.
         rhs_str = self._emit_expr(rhs, context)
-        n = len(targets)
         # Use an associate block: associate (gelb_destr_tmp => <expr>) ... end associate
         self._emit(f'associate (gelb_destr_tmp => {rhs_str})')
         self._indent += 1

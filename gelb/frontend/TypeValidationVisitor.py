@@ -753,16 +753,19 @@ class TypeValidationVisitor(ASTBaseVisitor, ProgramTraversalMixin):
            This covers array literals, array variables, lattice
            selections, etc.
 
-        For both shapes, the result element type must be uniform --
-        every target shares the same type as the array element type.
-        Mixed-type destructuring (e.g. ``{int_a, real_b} = {1, 2.5};``)
-        is out of scope for v1; users can apply explicit casts on the
-        RHS array elements if needed.
+        Targets must be distinct. Array elements use the scalar store rule.
         """
         self.visit(node.rhs, ast_root_node)
 
         n_targets = len(node.targets)
         rhs = node.rhs
+
+        seen = set()
+        for target in node.targets:
+            if target.name in seen:
+                raise GeLBExTypeError(target, f"Destructuring target '{target.name}' appears more than once",
+                                      "Use a different variable for each target.")
+            seen.add(target.name)
 
         if isinstance(rhs, UserFunctionCall_N):
             # The function block was attached during type inference for
@@ -865,6 +868,20 @@ class TypeValidationVisitor(ASTBaseVisitor, ProgramTraversalMixin):
                 f"array length, got {n_targets}",
                 "The number of LHS targets must match the RHS array length."
             )
+
+        element = rhs_type.element_dtype
+        for index, target in enumerate(node.targets):
+            dtype = self._require_inferred_type(target, node)
+            if not self._is_scalar_type(dtype):
+                raise GeLBExTypeError(target, f"Destructuring target '{target.name}' is an array",
+                                      "Choose a scalar variable for each array element.")
+            dest = dtype.element_dtype
+            if (dest == element or element in Types.integer_types and dest in Types.numeric_types
+                    or element in Types.real_types and dest in Types.real_types):
+                continue
+            raise GeLBExTypeError(target, f"Cannot store element {index} of type '{element}'"
+                                  f" in destructuring target '{target.name}' of type '{dest}'",
+                                  "Change the target type or convert the element explicitly.")
 
         return node
 
