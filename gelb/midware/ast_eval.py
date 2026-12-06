@@ -746,25 +746,33 @@ _COMPARISONS = {
 }
 
 
-def elementwise_binary(op, left, right):
+def elementwise_apply(op, left, right):
     """Apply a scalar operator to two values, broadcasting a scalar."""
     if isinstance(left, list) and isinstance(right, list):
         if len(left) != len(right):
             raise ValueError("Element-wise operands must have matching shapes")
         if any(isinstance(a, list) != isinstance(b, list) for a, b in zip(left, right)):
             raise ValueError("Element-wise operands must have matching shapes")
-        return [elementwise_binary(op, a, b) for a, b in zip(left, right)]
+        return [elementwise_apply(op, a, b) for a, b in zip(left, right)]
     if isinstance(left, list):
-        return [elementwise_binary(op, a, right) for a in left]
+        return [elementwise_apply(op, a, right) for a in left]
     if isinstance(right, list):
-        return [elementwise_binary(op, left, b) for b in right]
-    return bool(op(left, right))
+        return [elementwise_apply(op, left, b) for b in right]
+    return op(left, right)
+
+
+def elementwise_binary(op, left, right):
+    return elementwise_apply(lambda a, b: bool(op(a, b)), left, right)
+
+
+def elementwise_unary(op, value):
+    if isinstance(value, list):
+        return [elementwise_unary(op, item) for item in value]
+    return op(value)
 
 
 def elementwise_not(value):
-    if isinstance(value, list):
-        return [elementwise_not(item) for item in value]
-    return not _require_bool(value, "'!'")
+    return elementwise_unary(lambda v: not _require_bool(v, "'!'"), value)
 
 
 _ARRAY_LITERAL_RANKS = {
@@ -877,15 +885,15 @@ def eval_const_expr(expr, bindings=None, *, ast=None, lattice_info=None):
         return expr.value == 'true'
 
     if isinstance(expr, Add_N):
-        return add(e(expr.left), e(expr.right))
+        return elementwise_apply(add, e(expr.left), e(expr.right))
     if isinstance(expr, Sub_N):
-        return sub(e(expr.left), e(expr.right))
+        return elementwise_apply(sub, e(expr.left), e(expr.right))
     if isinstance(expr, Mul_N):
-        return mul(e(expr.left), e(expr.right))
+        return elementwise_apply(mul, e(expr.left), e(expr.right))
     if isinstance(expr, Div_N):
-        return divide(e(expr.left), e(expr.right))
+        return elementwise_apply(divide, e(expr.left), e(expr.right))
     if isinstance(expr, Pow_N):
-        return power(e(expr.left), e(expr.right))
+        return elementwise_apply(power, e(expr.left), e(expr.right))
 
     compare = _COMPARISONS.get(type(expr))
     if compare is not None:
@@ -953,7 +961,7 @@ def eval_const_expr(expr, bindings=None, *, ast=None, lattice_info=None):
         return base
 
     if isinstance(expr, UnaryMinusExpr_N):
-        return negate(e(expr.value))
+        return elementwise_unary(negate, e(expr.value))
 
     if isinstance(expr, Identifier_N):
         name = expr.name

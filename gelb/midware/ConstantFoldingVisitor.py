@@ -21,7 +21,7 @@ from gelb.gelb_ast.CanonicalType import canonical_from_ast
 from gelb.frontend.type_rules import SCALAR_INTRINSICS
 from gelb.midware.ast_eval import (
     NARROW_INT_WIDTHS, NARROW_REAL_WIDTHS, ConstantEvaluationError, add,
-    convert, convert_plain, divide, elementwise_binary, elementwise_not, fit_int,
+    convert, convert_plain, divide, elementwise_apply, elementwise_unary, elementwise_binary, elementwise_not, fit_int,
     ieee_special_values, intrinsic, mul,
     narrow_scalar, negate, plain, power, sub, typed_literal_value)
 
@@ -381,16 +381,13 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
 
     def visitDiv_N(self, node: Div_N, ast_root_node: Program_N):
         """Fold division operations."""
-        # No element-wise array-fold for div: integer-vs-real semantics
-        # are subtle (see _evaluate_div) and array-by-array division
-        # isn't an idiom in any current example.
         return self._handle_arithmetic_binary_op(
-            node, ast_root_node, self._evaluate_div, raw_op=None)
+            node, ast_root_node, self._evaluate_div, divide)
 
     def visitPow_N(self, node: Pow_N, ast_root_node: Program_N):
         """Fold exponentiation operations."""
         return self._handle_arithmetic_binary_op(
-            node, ast_root_node, self._evaluate_pow, raw_op=None)
+            node, ast_root_node, self._evaluate_pow, power)
     
     def _handle_arithmetic_binary_op(self, node, ast_root_node, evaluator,
                                      raw_op=None):
@@ -404,9 +401,7 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
                 checks for Int/RealLiteral_N) -- used for the scalar
                 fold path.
             raw_op: Optional callable(a, b) over raw Python numbers,
-                used by the array-fold path.  Pass None to disable
-                array folding for this op (e.g. ``Div_N`` with mixed
-                int/real semantics, ``Pow_N``).
+                used by the array-fold path.
         """
         # Visit children first (bottom-up processing)
         node.left = self.visit(node.left, ast_root_node)
@@ -442,16 +437,7 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         return node
 
     def _try_fold_array_arithmetic(self, node, raw_op):
-        """Fold element-wise arithmetic on Array1DLiteral_N operands.
-
-        Handles three cases:
-          * array op array (lengths must match)
-          * scalar op array
-          * array op scalar
-        Returns the folded Array1DLiteral_N, or None if either operand
-        is not a constant array/scalar (let the backend handle non-
-        const cases at runtime).
-        """
+        """Fold constant arrays in their element widths, broadcasting scalar operands."""
         left_arr = self._is_constant_array(node.left)
         right_arr = self._is_constant_array(node.right)
         left_scalar = self._is_foldable_scalar(node.left)
@@ -466,43 +452,29 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
         if right_arr and not (left_arr or left_scalar):
             return None
 
-        # Reject 2-D: matmul has its own path; element-wise 2-D
-        # arithmetic isn't an idiom in any current example.
-        left_unwrapped = self._unwrap_promotion(node.left)
-        right_unwrapped = self._unwrap_promotion(node.right)
-        if isinstance(left_unwrapped, Array2DLiteral_N) or \
-                isinstance(right_unwrapped, Array2DLiteral_N):
-            return None
-
-        # Each element computes in its operand's element width, as the
-        # scalar fold does (the evaluator checks integer overflow and
-        # rounds a real result once).
-        left_width = self._element_dtype(node.left)
-        right_width = self._element_dtype(node.right)
         try:
-            if left_arr and right_arr:
-                lv = self._typed_vector(node.left, left_width)
-                rv = self._typed_vector(node.right, right_width)
-                if len(lv) != len(rv):
-                    return None  # type-system bug surface; don't crash here
-                result = [raw_op(l, r) for l, r in zip(lv, rv)]
-            elif left_arr:
-                lv = self._typed_vector(node.left, left_width)
-                rs = self._scalar_value(node.right)
-                result = [raw_op(l, rs) for l in lv]
-            else:  # right_arr
-                ls = self._scalar_value(node.left)
-                rv = self._typed_vector(node.right, right_width)
-                result = [raw_op(ls, r) for r in rv]
+            left = self._array_values(node.left) if left_arr else self._scalar_value(node.left)
+            right = self._array_values(node.right) if right_arr else self._scalar_value(node.right)
+            result = elementwise_apply(raw_op, left, right)
         except ConstantEvaluationError as exc:
             raise self._diagnostic(node, exc)
         except (ZeroDivisionError, OverflowError, ValueError):
             return None
-        if not all(self._is_foldable_result(v) for v in result):
-            return None
+        return self._array_result(result, node)
 
-        return self._vector_to_ast(result, node.code_range, node)
-    
+    def _array_values(self, operand):
+        if isinstance(self._unwrap_promotion(operand), Array2DLiteral_N):
+            return self._typed_matrix(operand)
+        return self._typed_vector(operand, self._element_dtype(operand))
+
+    def _array_result(self, values, node):
+        if isinstance(values[0], list):
+            if all(self._is_foldable_result(v) for row in values for v in row):
+                return self._matrix_to_ast(values, node.code_range, node)
+        elif all(self._is_foldable_result(v) for v in values):
+            return self._vector_to_ast(values, node.code_range, node)
+        return None
+
     # Comparison operations
     
     def visitLess_N(self, node: Less_N, ast_root_node: Program_N):
@@ -667,6 +639,14 @@ class ConstantFoldingVisitor(ASTBaseVisitor, ProgramTraversalMixin):
                 return self._create_typed_int_literal(node.code_range, value, node.value)
             return self._create_typed_real_literal(node.code_range, value, node.value)
 
+        if self._is_constant_array(node.value):
+            try:
+                result = elementwise_unary(negate, self._array_values(node.value))
+            except ConstantEvaluationError as exc:
+                raise self._diagnostic(node, exc)
+            except (OverflowError, ValueError):
+                return node
+            return self._array_result(result, node) or node
         return node
 
     def _diagnostic(self, node, exc):

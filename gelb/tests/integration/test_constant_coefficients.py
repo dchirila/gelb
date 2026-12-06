@@ -810,3 +810,37 @@ def test_mixed_numeric_literal_values(tmp_path, backend, layout):
         path.write_text(generated)
         flags = subprocess.check_output(["nf-config", "--fflags"], text=True).split()
         subprocess.run(["gfortran", "-fsyntax-only", *flags, str(path)], cwd=tmp_path, check=True)
+
+
+@pytest.mark.parametrize("backend,layout", CONFIGS)
+def test_constant_array_arithmetic_values(tmp_path, backend, layout):
+    _skip_cbt_without_avx512(layout)
+    source = """
+    simulation_description("Constant array arithmetic");
+    global_constants {
+        const array[int, 2] K = {1, 2};
+        const array[int, 2] S = 2 * K;
+        const int N = S[1];
+        const array[real, {2, 2}] M = {{2.0, 0.0}, {0.0, 4.0}};
+        const array[real, {2, 2}] R = inverse(2.0 * M);
+        const real D = determinant(-M);
+        const array[real, {2, 2}] Q = ((M + M) / 2.0 - 1.0) ^ 2;
+        const array[int, 2] V = -((((S + K) * K - K) / K) ^ 2);
+        const array[real32, 2] H = {16777216.0, 1.0};
+        const array[real32, 2] F = H + real32(1.0);
+    }
+    lattices { lattice f(1, 1, real, 8, true); }
+    initializer I { f.out[x | 0] = real(x); }
+    dynamic Step { f.out[x | 0] = f.in[x | 0]; }
+    gauge G -> (real m, real v, real h) {
+        array[real, N] p = {1.0, 2.0, 3.0, 4.0};
+        array[int, 2] tvec = K * x;
+        m = R[0, 0] + D + Q[1, 1]; v = real(V[0] + tvec[1]) + sum(p); h = real(F[0]);
+    }
+    node_classes { node_class Bulk(I,Step,G); }
+    geometry { nodes[:] = Bulk; }
+    """
+    data = _run(tmp_path / "run", backend, source, layout)
+    np.testing.assert_array_equal(data["m"][-1], np.full(8, 17.25))
+    np.testing.assert_array_equal(data["v"][-1], 6 + 2 * np.arange(8))
+    np.testing.assert_array_equal(data["h"][-1], np.full(8, 16777216.0))
