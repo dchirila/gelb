@@ -246,9 +246,41 @@ def isolate_self_aliased_array_assignments(ast):
                 block.stmts.elements = statements
 
 
+def lower_array_destructuring(ast):
+    """Bind the whole array before assigning any target, including an aliased one."""
+    for group in (ast.initializers, ast.dynamics, ast.gauges):
+        for block in group or ():
+            counter = itertools.count()
+            statements = []
+            for stmt in block.stmts or ():
+                if not isinstance(stmt, A.DestructuringAssignmentStmt_N) or isinstance(stmt.rhs, A.UserFunctionCall_N):
+                    statements.append(stmt)
+                    continue
+                ct = stmt.rhs.canonical_type
+                if ct is None or len(ct.dims) != 1:
+                    statements.append(stmt)
+                    continue
+                cr = stmt.code_range
+                dtype = A.ArrayDataType_N(cr, ct.dtype, A.IntLiteral_N(cr, ct.dims[0]))
+                ref = A.Identifier_N(cr, fresh_name(block, 'gelb_destr_', counter))
+                ref.inferred_type = dtype
+                ref.symbol_tag = 'variable declaration'
+                decl = A.VariableDeclarationStmt_N(cr, dtype, copy.deepcopy(ref), stmt.rhs)
+                declare_temp(block, decl)
+                statements.append(decl)
+                for index, target in enumerate(stmt.targets):
+                    value = _element(ref, index, ct.dtype)
+                    if ct.dtype != target.canonical_type.dtype:
+                        value = A.TypePromotionNode_N(cr, value, _scalar_type(target))
+                    statements.append(A.VariableAssignmentStmt_N(cr, copy.deepcopy(target), value))
+            if block.stmts is not None:
+                block.stmts.elements = statements
+
+
 def prepare_c_family_ast(ast, *, capture_ast=None, strict_invariants=True):
     """Copy Stage 2, prepare array expressions, and check the C-family boundary."""
     c_ast = copy.deepcopy(ast)
+    lower_array_destructuring(c_ast)
     desugar_local_array_slices(c_ast)
     lift_matmul_args(c_ast)
     lift_sum_args(c_ast)

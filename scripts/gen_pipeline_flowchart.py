@@ -40,7 +40,7 @@ def render(directory):
     with mpl.rc_context(style):
         fig = Figure(figsize=(6.8, 9.4), facecolor='white')
         FigureCanvasAgg(fig)
-        ax = fig.add_axes((0, 0, 1, 1), xlim=(0, 6.8), ylim=(11.02, 0))
+        ax = fig.add_axes((0, 0, 1, 1), xlim=(0, 6.8), ylim=(11.30, 0))
         ax.set_axis_off()
 
         def label(x, y, text, *, size=7.6, font=regular):

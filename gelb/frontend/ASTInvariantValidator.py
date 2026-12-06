@@ -249,6 +249,8 @@ class ASTInvariantValidator:
         for group in (ast.initializers, ast.dynamics, ast.gauges):
             for block in group or ():
                 for stmt in block.stmts or ():
+                    if isinstance(stmt, A.DestructuringAssignmentStmt_N):
+                        raise GeLBInternalInvariantError('C-family residual DestructuringAssignmentStmt_N')
                     if c_cross_index_self_assign(stmt):
                         raise GeLBInternalInvariantError('C-family residual self-aliased array assignment')
                     literal, invalid = c_literal_context(stmt, matrices)

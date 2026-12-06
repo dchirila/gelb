@@ -184,10 +184,6 @@ VALUES = [
 
 VALUES += [
     pytest.param(
-        program("real w; {w, w} = Two(v); f.out[x, y | 1] = w;",
-                functions="function Two(real a) -> (real b, real c) { c = a + 1.0; b = 2.0 * a; }"),
-        V + 1.0, id="two outputs into one target, stored in the targets' order"),
-    pytest.param(
         program("real __F_0_a = 100.0; real w = v; f.out[x, y | 1] = F(w) + __F_0_a;",
                 functions="function F(real a) -> (real b) { a = a * 2.0; b = a; }"),
         2.0 * V + 100.0, id="a user variable named like an inlined copy"),
@@ -874,3 +870,82 @@ def test_dead_inlined_local_preserves_random_stream(tmp_path, monkeypatch, backe
         actual = _run(tmp_path / (mode + "-inlined"), backend, inlined, seed=42)
         expected = _run(tmp_path / (mode + "-written"), backend, written, seed=42)
         assert actual.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("profile", ["CODEGEN", "DIAGNOSTICS", "PROGRAM_ANALYSIS"])
+def test_a_call_cannot_store_two_outputs_in_one_target(profile):
+    from gelb.compiler_pipeline import compile_source, PipelineProfile
+    from gelb.utils.exceptions import GeLBExTypeError
+
+    source = program("real w; {w, w} = Two(v); f.out[x, y | 1] = w;", functions=TWO)
+    with pytest.raises(GeLBExTypeError, match="target 'w' appears more than once") as error:
+        compile_source(source, PipelineProfile[profile])
+    line, column = error.value._source_location()
+    assert source.splitlines()[line - 1][column:].startswith("w} = Two")
+
+
+@pytest.mark.parametrize("backend,layout", CONFIGS)
+def test_array_destructuring_values(tmp_path, monkeypatch, backend, layout):
+    from gelb.tests.integration.test_tutorial_regressions import run_source
+
+    _skip_cbt_without_avx512(layout)
+    source = """
+    simulation_description("Array destructuring");
+    global_constants {
+        const array[int,3] EX = {0, 1, -1};
+        const array[real,3] W = {1.0,2.0,4.0};
+        const array[real,{3,3}] M = {{0,1.0,0},{0,0,1.0},{1.0,0,0}};
+        const array[real,9] W9 = {1.,2.,3.,4.,5.,6.,7.,8.,9.};
+    }
+    function Rot(real p, real q, real s) -> (real z) {
+        {p,q,s} = {q,s,p}; z = p + 10.0*q + 100.0*s;
+    }
+    lattices { lattice f(1,3,real,64,true); }
+    initializer I { f.out[x|:] = W * (1.0 + real(x)); }
+    dynamic Step { f.out[x|:] = f.in[x|:]; }
+    gauge G -> (real swap, real cycle, real dep, real part, real shift, real mat,
+                real product, real up, real bb, real oneval, real nine,
+                real narrowval, real wideval, int maskval) {
+        real a; real b; real c;
+        {a,b,c} = f.in[x|:]; array[real,3] r = {a,b,c};
+        {a,b} = {b,a}; swap = a + 10.0*b;
+        {a,b,c} = r; cycle = Rot(a,b,c);
+        {a,b} = {a + 1.0,a}; dep = a + 10.0*b;
+        {a,b} = r[1:2]; part = a + 10.0*b;
+        {a,b} = f.in[x + 1|0:1]; shift = a + 10.0*b;
+        {a,b,c} = matmul(M, r + 1.0); mat = a + 10.0*b + 100.0*c;
+        {a,b,c} = r * sum(2.0*r); product = a + 10.0*b + 100.0*c;
+        {a,b,c} = upstream_dfs(f,x,EX); up = a + 10.0*b + 100.0*c;
+        {a,b,c} = bounce_back_dfs(f,x,EX); bb = a + 10.0*b + 100.0*c;
+        array[real,1] one = f.in[x|0:0]; {a} = one;
+        {b,c} = {f.in[x|2:2],5.0}; oneval = a + 10.0*b + 100.0*c;
+        array[real,9] q = W9 * a; real d; real e; real g; real h; real i; real j;
+        {a,b,c,d,e,g,h,i,j} = q;
+        {a,b} = q[7:8]; nine = a+b+c+d+e+g+h+i+j;
+        real32 half; {a,half} = {1,2}; wideval = a + real(half);
+        {a,half} = {0.1,0.1}; narrowval = a + real(half);
+        bool u = x > 0; bool v = x < 5; {u,v} = {v,u};
+        int m = x; int n = 2*x; {m,n} = {n,m};
+        maskval = int(u) + 2*int(v) + m + 10*n;
+    }
+    node_classes { node_class Bulk(I,Step,G); }
+    geometry { nodes[:] = Bulk; }
+    """
+    x = np.arange(64)
+    t = x + 1
+    expected = {
+        "swap": 12*t, "cycle": 142*t, "dep": 11*t+1, "part": 42*t,
+        "shift": 21*np.roll(t, -1), "mat": 142*t+111, "product": 421*14*t*t,
+        "up": t + 20*np.roll(t, 1) + 400*np.roll(t, -1),
+        "bb": t + 40*np.roll(t, -1) + 200*np.roll(t, 1), "oneval": 41*t+500, "nine": 59*t,
+        "wideval": 3.0, "narrowval": 0.1 + float(np.float32(0.1)),
+        "maskval": (x < 5).astype(int) + 2*(x > 0) + 12*x,
+    }
+    flags = f"--storage-layout {layout}" if layout else ""
+    for mode, extra in [("default", ""), ("plain", " --no-slice-simplify --no-scalar-cse")]:
+        directory = tmp_path / mode
+        directory.mkdir()
+        monkeypatch.setenv("GELBC_EXTRA", flags + extra)
+        data = run_source(directory, backend, source)
+        for name, values in expected.items():
+            np.testing.assert_array_equal(data[name][-1], np.broadcast_to(values, x.shape), err_msg=name)

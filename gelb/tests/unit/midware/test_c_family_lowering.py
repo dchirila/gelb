@@ -536,3 +536,59 @@ geometry {{ nodes[:] = B; }}
                                       '--storage-layout', layout, '-o', str(output)])
     assert result.exit_code == 0, result.output
     assert ('// Dynamic: D (B) -- SIMD' in output.read_text()) == simd
+
+
+def test_destructuring_binds_the_rhs_once_and_converts_each_target():
+    body = "real gelb_destr_0; real a; real32 b; {a, b} = {1, 2};"
+    text = literal_source(body + " f.out[x | :] = a + real(b);")
+    text = text.replace("initializer I {", "initializer I { real a; real b; {a, b} = {2, 1};")
+    stage, result = prepared_unchanged(text)
+    with pytest.raises(GeLBInternalInvariantError, match="residual DestructuringAssignmentStmt_N"):
+        check_c_lowering(stage)
+    for block, name in [(result.initializers[0], "gelb_destr_0"), (result.dynamics[0], "gelb_destr_1")]:
+        stmts = block.stmts.elements
+        decl = block.symbol_defs.get_symbol_definition_local(name).value
+        assert decl.initial_value.canonical_type.dims == (2,)
+        index = stmts.index(decl)
+        for i, stmt in enumerate(stmts[index + 1:index + 3]):
+            assert isinstance(stmt.rhs, A.TypePromotionNode_N)
+            assert stmt.rhs.canonical_type == stmt.lhs.canonical_type
+            assert stmt.rhs.expr.array_name.name == name
+            assert stmt.rhs.expr.element_ranges[0].low.value == i
+
+
+@pytest.mark.parametrize("rhs,size", [
+    ("r[1:2]", 2), ("matmul(M, r + 1.0)", 2), ("r * sum(2.0 * r)", 2),
+])
+def test_destructuring_composes_with_array_argument_lowering(rhs, size):
+    body = ("array[real, 2] r = {real(x), real(x + 1)}; real a; real b; "
+            "{a, b} = " + rhs + "; val = int(a + b);")
+    if rhs == "r[1:2]":
+        body = body.replace("array[real, 2] r = {real(x), real(x + 1)}",
+                            "array[real, 3] r = {real(x), real(x + 1), real(x + 2)}")
+    _, prepared = prepared_unchanged(source(body=body))
+    block = prepared.gauges[0]
+    decl = block.symbol_defs.get_symbol_definition_local("gelb_destr_0").value
+    assert decl.initial_value.canonical_type.dims == (size,)
+    if rhs.startswith("matmul"):
+        assert decl.initial_value.arguments[1].name == "gelb_matmul_in_0"
+    elif "sum" in rhs:
+        assert block.symbol_defs.contains_local("gelb_sum_in_0")
+    else:
+        assert isinstance(decl.initial_value, A.Array1DLiteral_N)
+
+
+@pytest.mark.parametrize("layout", ["soa", "cbt"])
+def test_swap_keeps_the_dynamic_vector_body(tmp_path, monkeypatch, layout):
+    from gelb.backends.highway.common import _detect_avx512_available
+    from gelb.gelbc import cli
+
+    monkeypatch.setattr(_detect_avx512_available, "_cached", None, raising=False)
+    monkeypatch.setenv("GELB_HAS_AVX512", "1")
+    body = "real a = f.in[x | 0]; real b = f.in[x | 1]; {a,b} = {b,a}; f.out[x | :] = a + b;"
+    path = tmp_path / "swap.gelb"
+    out = tmp_path / "swap.cpp"
+    path.write_text(literal_source(body))
+    result = CliRunner().invoke(cli, [str(path), "--storage-layout", layout, "-o", str(out)])
+    assert result.exit_code == 0, result.output
+    assert "// Dynamic: D (B) -- SIMD" in out.read_text()
