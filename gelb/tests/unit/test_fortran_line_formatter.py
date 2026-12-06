@@ -395,3 +395,38 @@ class TestLargeArray:
         result = format_fortran_lines(line)
         for phys_line in result.split('\n'):
             assert len(phys_line) <= 132
+
+
+@pytest.mark.parametrize('before, after', [
+    ("  character(*), parameter :: gelb_nc_file = ", ""),
+    ("  call gelb_nc_check(nf90_put_att(gelb_ncid, NF90_GLOBAL, 'description', ", "))"),
+    ("  call foo(", ")"),
+    ("  label = ", " // achar(10) // 'tail'"),
+])
+def test_long_literal_splits_preserve_tokens(before, after):
+    for length in range(115, 301):
+        # Shift the quote pair, literal ampersand and blanks across each
+        # possible split. Check the original tokens, including literal text.
+        for quote in ("'", '"'):
+            for suffix in ('', quote * 2 + " &\t" + "漢— " * 26):
+                value = "a" * length + suffix
+                source = before + quote + value + quote + after
+                formatted = format_fortran_lines(source)
+                lines = formatted.splitlines()
+                assert all(len(line.encode()) <= 132 for line in lines)
+                recovered, = _join_continuations(lines)
+                assert [t for t in _tokenize(recovered) if not t.isspace()] == [
+                    t for t in _tokenize(source) if not t.isspace()]
+                assert format_fortran_lines(formatted) == formatted
+                for left, right in zip(lines, lines[1:]):
+                    assert not (left.endswith(quote + '&') and
+                                right.lstrip().startswith('&' + quote))
+
+
+def test_utf8_description_splits_at_comma():
+    line = ("  call gelb_nc_check(nf90_put_att(gelb_ncid, NF90_GLOBAL, 'description', "
+            "'Van der Pol grid — RK4 integration with memory lattice'))")
+    assert len(line) <= 132 < len(line.encode())
+    first, second = format_fortran_lines(line).splitlines()
+    assert first.endswith("'description', &")
+    assert _join_continuations([first, second]) == [line]
