@@ -38,6 +38,10 @@ class GeLBDataset:
 
     def _detect_variables(self):
         """Find gauge output variables (exclude coordinate variables)."""
+        for var in self.ds.variables.values():
+            if (np.issubdtype(var.dtype, np.integer)
+                    and '_FillValue' not in var.ncattrs() and 'missing_value' not in var.ncattrs()):
+                var.set_auto_mask(False)
         coord_names = set(self.spatial_dims + ['time'])
         self.variables = {
             name: var for name, var in self.ds.variables.items()
@@ -72,12 +76,16 @@ class GeLBDataset:
                 # An all-NaN record has no range; the other records decide.
                 warnings.simplefilter('ignore', RuntimeWarning)
                 for record in records:
+                    if np.issubdtype(record.dtype, np.integer) and not np.ma.isMaskedArray(record):
+                        # Adjacent int64 values can collapse when converted to float.
+                        lows.append(record.min())
+                        highs.append(record.max())
+                        continue
                     record = np.ma.filled(
                         np.ma.asarray(record, dtype=float), np.nan)
                     lows.append(np.nanmin(record))
                     highs.append(np.nanmax(record))
-            self._range_cache[name] = (float(np.nanmin(lows)),
-                                       float(np.nanmax(highs)))
+            self._range_cache[name] = (np.nanmin(lows).item(), np.nanmax(highs).item())
         return self._range_cache[name]
 
     def get_coord(self, name):

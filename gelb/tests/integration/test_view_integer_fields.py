@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 import pytest
+from gelb.tests.integration._toolchain import requires_compiler
 
 netCDF4 = pytest.importorskip('netCDF4')
 np = pytest.importorskip('numpy')
@@ -208,3 +209,56 @@ print(int(np.array_equal(pixels(values), pixels(image_data(values)))))
 @pytest.mark.parametrize('dtype', ['int16', 'int32', 'int64'])
 def test_a_small_integer_field_looks_as_before(dtype):
     assert _run(SAME_PIXELS, dtype) == 1
+
+
+@pytest.mark.parametrize('ndim', [1, 2])
+def test_view_reads_integer_default_fills_and_explicit_masks(tmp_path, ndim):
+    from gelb.visualization.data_viewer import GeLBDataset, plot_1d, plot_2d
+
+    path = tmp_path / 'fields.nc'
+    sizes = dict(time=1, x=2)
+    if ndim == 2:
+        sizes['y'] = 2
+    dims = ('time', 'y', 'x') if ndim == 2 else ('time', 'x')
+    with netCDF4.Dataset(path, 'w') as ds:
+        for name, size in sizes.items():
+            ds.createDimension(name, size)
+            ds.createVariable(name, 'i4', (name,))[:] = np.arange(size)
+        for dtype in ('i8', 'i4', 'i2', 'i1'):
+            sentinel = netCDF4.default_fillvals[dtype]
+            ds.createVariable(dtype, dtype, dims)[:] = [sentinel, sentinel + 1]
+        ds.createVariable('explicit', 'i2', dims, fill_value=-99)[:] = [-99, 2]
+        missing = ds.createVariable('missing', 'i2', dims)
+        missing.missing_value = -99
+        missing[:] = [-99, 2]
+        ds.createVariable('r', 'f4', dims, fill_value=np.nan)[:] = [np.nan, 3.5]
+    with GeLBDataset(path) as ds:
+        for dtype in ('i8', 'i4', 'i2', 'i1'):
+            sentinel = netCDF4.default_fillvals[dtype]
+            full = ds.get_variable(dtype)
+            assert not np.ma.getmaskarray(full).any()
+            np.testing.assert_array_equal(full[0].reshape(-1, 2)[0], [sentinel, sentinel + 1])
+            np.testing.assert_array_equal(ds.get_variable_at_timestep(dtype, 0), full[0])
+            assert ds.get_variable_range(dtype) == (sentinel, sentinel + 1)
+        for name in ('explicit', 'missing', 'r'):
+            assert ds.get_variable(name).mask[..., 0].all()
+        assert ds.get_variable_range('r') == (3.5, 3.5)
+        image = tmp_path / 'fields.png'
+        plot = plot_1d if ndim == 1 else plot_2d
+        plot(ds, ['i8', 'i4', 'i2', 'i1', 'r'], output=str(image))
+        assert image.stat().st_size > 0
+
+
+@requires_compiler
+def test_generated_integer_default_fill_is_visible(tmp_path):
+    from gelb.tests.test_utils import minimal_gelb_program_1d
+    from gelb.tests.integration.test_tutorial_regressions import run_source
+    from gelb.visualization.data_viewer import GeLBDataset
+
+    source = minimal_gelb_program_1d(gauge_content='val = -9223372036854775806 + x;')
+    run_source(tmp_path, 'cpu_fortran_serial', source)
+    with GeLBDataset(next(tmp_path.glob('*.nc'))) as ds:
+        values = ds.get_variable_at_timestep('val', 0)
+        assert not np.ma.getmaskarray(values).any()
+        assert values[0] == -9223372036854775806
+        assert ds.get_variable_range('val') == (int(values[0]), int(values[-1]))
