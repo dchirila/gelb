@@ -1604,35 +1604,39 @@ class FortranCodeGenerator(FortranIdentifierScope):
     def _emit_random_declarations(self):
         """Emit declarations for PRNG seed variables."""
         self._emit('! PRNG seed variables')
-        self._emit('integer :: gelb_seed_n, gelb_seed_i, gelb_clock_count')
+        self._emit('integer :: gelb_seed_n, gelb_seed_i')
+        self._emit('integer(8) :: gelb_seed_s, gelb_seed_h')
+        if self._random_seed is None:
+            self._emit('integer(8) :: gelb_clock_count')
         self._emit('integer, allocatable :: gelb_seed(:)')
 
     def _emit_random_seed_init(self):
-        """Emit PRNG seed initialization.
-
-        When ``self._random_seed`` is set, the seed array is filled with a
-        fixed offset from the user-supplied integer so that two runs of
-        the same program produce identical PRNG streams.  Otherwise, the
-        seed is taken from the system clock as before.
-        """
+        """Expand a fixed or clock seed into the processor's random_seed array."""
+        self._emit('call random_seed(size=gelb_seed_n)')
+        self._emit('allocate(gelb_seed(gelb_seed_n))')
         if self._random_seed is not None:
-            self._emit(
-                f'! Seed the PRNG with the user-supplied fixed seed '
-                f'({self._random_seed})')
-            self._emit('call random_seed(size=gelb_seed_n)')
-            self._emit('allocate(gelb_seed(gelb_seed_n))')
-            self._emit(
-                f'gelb_seed = {int(self._random_seed)} + '
-                '[(gelb_seed_i, gelb_seed_i = 1, gelb_seed_n)]')
-            self._emit('call random_seed(put=gelb_seed)')
+            self._emit(f'gelb_seed_s = {self._fortran_int8(int(self._random_seed))}')
         else:
-            self._emit('! Seed the PRNG from the system clock')
-            self._emit('call random_seed(size=gelb_seed_n)')
-            self._emit('allocate(gelb_seed(gelb_seed_n))')
             self._emit('call system_clock(count=gelb_clock_count)')
-            self._emit('gelb_seed = gelb_clock_count + [(gelb_seed_i, '
-                       'gelb_seed_i = 1, gelb_seed_n)]')
-            self._emit('call random_seed(put=gelb_seed)')
+            self._emit('gelb_seed_s = gelb_clock_count')
+        self._emit('do gelb_seed_i = 1, gelb_seed_n')
+        self._indent += 1
+        # XOR shifts permute the full state. Only the output hash uses
+        # masked 31-bit factors, so its products fit signed 64-bit integers.
+        for line in (
+                'gelb_seed_s = ieor(gelb_seed_s, 1140071481932319848_8)',
+                'gelb_seed_s = ieor(gelb_seed_s, ishft(gelb_seed_s, 13))',
+                'gelb_seed_s = ieor(gelb_seed_s, ishft(gelb_seed_s, -7))',
+                'gelb_seed_s = ieor(gelb_seed_s, ishft(gelb_seed_s, 17))',
+                'gelb_seed_h = ieor(iand(gelb_seed_s, 2147483647_8) * 1664525_8 + 1013904223_8, '
+                'iand(ishft(gelb_seed_s, -31), 2147483647_8) * 1103515245_8 + 12345_8)',
+                'gelb_seed_h = ieor(gelb_seed_h, ishft(gelb_seed_h, -29))',
+                'gelb_seed(gelb_seed_i) = int(ibits(gelb_seed_h, 14, 31), kind(gelb_seed))',
+                'if (gelb_seed(gelb_seed_i) == 0) gelb_seed(gelb_seed_i) = gelb_seed_i'):
+            self._emit(line)
+        self._indent -= 1
+        self._emit('end do')
+        self._emit('call random_seed(put=gelb_seed)')
 
     def _emit_random_function(self):
         """Emit gelb_random() wrapper around Fortran's random_number subroutine."""

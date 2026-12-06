@@ -28,7 +28,7 @@ from gelb.tests.integration.test_constant_coefficients import (
 # ---------------------------------------------------------------------------
 
 def _generate(gelb_code, output_mode='netcdf', num_timesteps=1,
-              output_filename='test_output.nc'):
+              output_filename='test_output.nc', random_seed=None):
     """Run emission fixtures through Stage 2 with separately resolved geometry."""
     result = compile_source(gelb_code, PipelineProfile.CODEGEN,
                             PipelineOptions(require_stencils=True))
@@ -38,7 +38,7 @@ def _generate(gelb_code, output_mode='netcdf', num_timesteps=1,
     return generate_fortran(result.ast, backend_context=context,
                             num_timesteps=num_timesteps,
                             output_mode=output_mode,
-                            output_filename=output_filename)
+                            output_filename=output_filename, random_seed=random_seed)
 
 
 def _default_program():
@@ -752,6 +752,27 @@ class TestRandomIntrinsicCodeGeneration:
         assert 'call random_seed(size=gelb_seed_n)' in code
         assert 'call system_clock(count=gelb_clock_count)' in code
         assert 'call random_seed(put=gelb_seed)' in code
+
+    @requires_compiler
+    @pytest.mark.parametrize("seed", [None, 0, 1, 42, -7, 2**32 + 5, 2**63 - 1, -2**63])
+    def test_seed_expansion_is_standard_fortran(self, tmp_path, seed):
+        import subprocess
+
+        code = _generate(minimal_gelb_program_1d(dynamic_content="real r = random();"),
+                         output_mode="stdout", random_seed=seed)
+        assert "integer(8) :: gelb_seed_s, gelb_seed_h" in code
+        assert "do gelb_seed_i = 1, gelb_seed_n" in code
+        assert "[(gelb_seed_i" not in code
+        if seed is None:
+            assert "integer(8) :: gelb_clock_count" in code
+            assert "call system_clock(count=gelb_clock_count)" in code
+            assert "gelb_seed_s = gelb_clock_count" in code
+        assert max(len(line.encode("utf-8")) for line in code.splitlines()) <= 132
+        source = tmp_path / "draw.f90"
+        source.write_text(code)
+        for flags in ([], ["-std=f2008"]):
+            subprocess.run(["gfortran", *flags, "-fsyntax-only", source],
+                           cwd=tmp_path, check=True)
 
     def test_random_emits_wrapper_function(self):
         """Programs using random() should include gelb_random() wrapper."""
