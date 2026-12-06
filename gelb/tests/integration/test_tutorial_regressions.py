@@ -285,3 +285,22 @@ geometry {{ nodes[:] = B; {geometry} }}
             np.testing.assert_array_equal(record.view(np.uint64), values[0].view(np.uint64))
     else:
         np.testing.assert_array_equal(values, np.full((5, 1), 37.25))
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_trt_poiseuille_steady_velocity(tmp_path, backend):
+    program = ROOT / "examples/lbm/2d/poiseuille_flow_2d_trt.gelb"
+    subprocess.run([str(ROOT / "scripts/gelb-run"), "-b", backend, "-D", "NX=8",
+                    "-D", "NY=16", "-n", "80000", "-w", "80000", str(program)],
+                   cwd=tmp_path, env=dict(os.environ, GELB_PYTHON=sys.executable,
+                                          OMP_NUM_THREADS="1"), check=True, timeout=600)
+    with netCDF4.Dataset(next(tmp_path.glob("*.nc"))) as nc:
+        ux = np.asarray(nc["ux"][-1, 1:-1, :])
+        rho = np.asarray(nc["rho"][-1, 1:-1, :])
+    g, nu = 1e-5, (0.54 - 0.5) / 3
+    y = np.arange(14) + 0.5
+    parabola = g / (2 * nu) * y * (14 - y)
+    expected = np.broadcast_to(parabola[:, None], ux.shape)
+    assert np.linalg.norm(ux - expected) / np.linalg.norm(expected) < 1e-3
+    midpoint = ux - 0.5 * g / rho
+    assert np.linalg.norm(midpoint - expected) / np.linalg.norm(expected) < 1e-9

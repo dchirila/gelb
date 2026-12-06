@@ -52,6 +52,7 @@ hit a time discretization floor (~5e-4) because the evaluation time
 | Case | NY=16 | NY=32 | NY=64 | NY=128 | NY=256 | Rate (128->256) |
 |------|-------|-------|-------|--------|--------|-----------------|
 | Poiseuille (MRT, bounce-back + Strang) | 6.3e-3 | 1.4e-3 | 3.2e-4 | 7.8e-5 | 1.9e-5 | 2.02 |
+| Poiseuille (TRT, `bounce_back_dfs`) | 3.73e-04 | 8.11e-05 | 1.90e-05 | 4.60e-06 | — | 2.05 (64->128) |
 | Couette (BGK, `bounce_back_dfs`) | 5.1e-12 | 2.2e-11 | 9.9e-11 | 4.2e-10 | — | round-off |
 | Couette (MRT, `bounce_back_dfs`) | 5.3e-7 | 1.8e-7 | 6.1e-8 | 2.1e-8 | — | 1.52 (64->128) |
 
@@ -165,6 +166,13 @@ bounce-back walls, the parabola's
 zeros sit at y=0.5 and y=NY-1.5 to within the small viscosity-
 dependent offset discussed above, so both the coefficient *and* the
 wall position are accurate.
+
+For TRT with `Lambda = 3/16`, the gauge reports post-collision velocity.
+The raw profile converges at second order in the table above. Subtracting
+`0.5 * G / rho` from each fluid cell's velocity recovers the midpoint
+parabola with relative L2 errors of 6.23e-12, 3.19e-11, 1.39e-10, 6.05e-10
+at NY = 16, 32, 64, 128, respectively. These runs used NX = 8 and
+`G = 1e-5 * (30 / (NY - 2))^2` to hold the Mach number constant.
 
 
 ## Rayleigh-Benard convection
