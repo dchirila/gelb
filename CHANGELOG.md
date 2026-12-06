@@ -11,6 +11,10 @@ versions follow upstream end of life and can change in any release.
 
 ### Added
 
+- All backends write CF-1.6 metadata on NetCDF output files, including time
+  units and names and units for coordinates and gauge fields. ParaView can
+  open 1-D, 2-D and 3-D output directly when the file contains no 64-bit
+  integer variables.
 - Broadcast scalars over arrays for all six comparison operators, including
   mixed element types and two-dimensional constant arrays.
 - Accept one-dimensional expressions directly in `sum()` on
@@ -87,6 +91,11 @@ versions follow upstream end of life and can change in any release.
 
 ### Fixed
 
+- Real NetCDF gauge fields use NaN as their fill value, preserving finite
+  values that match the NetCDF default fill. The viewer displays integer
+  default-fill values when the variable has no explicit missing-value attribute.
+- Long Fortran character literals wrap without changing their contents or
+  hanging the compiler. Generated statements respect the 132-byte UTF-8 limit.
 - Infer a common numeric type across all elements of vector and matrix
   literals, preserving fractional values in literals such as `{2, 0.5, 0}`
   on Fortran. Length-one vector elements also work inside matrix rows.
