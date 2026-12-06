@@ -475,7 +475,9 @@ def test_unrolled_nonfinite_array_operations_stay_written(backend, expression, e
     emit = generate_cpu_highway if backend == 'cpu_highway' else generate_cuda_cpp
     code = emit(result.ast, backend_context=build_backend_context(result))
     assert written in code
-    assert 'quiet_NaN()' not in code
+    fill_declaration = 'const double gelb_fill = std::numeric_limits<double>::quiet_NaN();'
+    assert all('quiet_NaN()' not in line for line in code.splitlines()
+               if line.strip() != fill_declaration)
 
 
 @pytest.mark.parametrize('kind,left_width,right_width', [

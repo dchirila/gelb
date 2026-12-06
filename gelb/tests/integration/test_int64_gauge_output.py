@@ -23,6 +23,9 @@ from gelb.type_table import UnifiedTypeTable
 CPP_TYPES = UnifiedTypeTable.netcdf_c
 FORTRAN_TYPES = UnifiedTypeTable.netcdf_fortran
 from gelb.tests.integration.test_tutorial_regressions import BACKENDS
+from gelb.tests.integration.test_constant_coefficients import (
+    CONFIGS, _run as run_gauge, _skip_cbt_without_avx512,
+)
 
 netCDF4 = pytest.importorskip("netCDF4")
 
@@ -142,3 +145,64 @@ def test_gauge_types_match_the_cpp_backends():
     backends use."""
     for dtype, cpp_type in CPP_TYPES.items():
         assert FORTRAN_TYPES[dtype] == cpp_type.replace("NC_", "NF90_"), dtype
+
+
+@pytest.mark.parametrize('backend,layout', CONFIGS)
+@pytest.mark.parametrize('ndim,strict', [(1, False), (2, False), (3, False), (3, True)])
+def test_netcdf_coordinate_metadata_and_fill(tmp_path, backend, layout, ndim, strict):
+    _skip_cbt_without_avx512(layout)
+    axes = list('xyz'[:ndim])
+    coords = ', '.join(axes)
+    whole = ', '.join(':' for _ in axes)
+    hole = ', '.join('2:2' for _ in axes)
+    sizes = '8' if ndim == 1 else '{' + ', '.join('8' for _ in axes) + '}'
+    periodic = 'true' if ndim == 1 else '{' + ', '.join('true' for _ in axes) + '}'
+    source = f'''
+    simulation_description("Coordinate and output metadata");
+    lattices {{ lattice f({ndim}, 1, real, {sizes}, {periodic}); }}
+    initializer I {{ f.out[{coords} | 0] = 1.0; }}
+    dynamic D {{ f.out[{coords} | 0] = f.in[{coords} | 0]; }}
+    gauge G -> (real r, real32 s, real64 wide, int i, int32 j, int16 k, int8 l, bool flag) {{
+        r = 9.969209968386869e36 - real(x) * (9.969209968386869e36 - 9.969209968386868e36);
+        s = real32(9.969209968386869e36) - real32(x) *
+            (real32(9.969209968386869e36) - real32(9.969209334561569e36));
+        wide = r; i = x; j = int32(x); k = int16(x); l = int8(x); flag = x > 0;
+    }}
+    node_classes {{ node_class B(I, D, G); node_class H() masked; }}
+    geometry {{ nodes[{whole}] = B; nodes[{hole}] = H; }}
+    '''
+    run = tmp_path / 'run'
+    run_gauge(run, backend, source, layout=layout, strict=strict)
+    with netCDF4.Dataset(next(run.glob('*.nc'))) as nc:
+        assert nc.Conventions == 'CF-1.6'
+        assert nc.description == 'Coordinate and output metadata'
+        for name, var in nc.variables.items():
+            assert var.units == ('time steps since start of simulation' if name == 'time' else '1')
+            assert var.long_name == name
+            if name in ('r', 's', 'wide'):
+                assert np.isnan(var._FillValue) and var._FillValue.dtype == var.dtype
+                field = var[-1]
+                row = field[(0,) * (ndim - 1)]
+                sentinel = var.dtype.type(netCDF4.default_fillvals[var.dtype.str[1:]])
+                assert row[1] == np.nextafter(sentinel, var.dtype.type(0))
+                assert row[0] == sentinel
+                assert field.mask[(2,) * ndim] and np.isnan(np.asarray(field)[(2,) * ndim])
+            else:
+                assert '_FillValue' not in var.ncattrs()
+
+
+@pytest.mark.parametrize('backend,layout', CONFIGS)
+def test_netcdf_utf8_description_and_attribute_order(tmp_path, backend, layout):
+    from gelb.tests.test_utils import minimal_gelb_program_1d
+
+    _skip_cbt_without_avx512(layout)
+    description = "Größe — 漢字 grid, the researcher's 'x' & more"
+    source = minimal_gelb_program_1d(description=description).replace('(int val)', '(real val)')
+    directory = tmp_path / 'run'
+    run_gauge(directory, backend, source, layout=layout)
+    with netCDF4.Dataset(next(directory.glob('*.nc'))) as nc:
+        assert nc.description == description
+        assert nc.ncattrs() == ['Conventions', 'description']
+        for coord in ('x', 'time'):
+            assert nc.variables[coord].ncattrs() == ['units', 'long_name']
+        assert nc.variables['val'].ncattrs() == ['_FillValue', 'units', 'long_name']
