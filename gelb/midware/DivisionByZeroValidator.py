@@ -4,6 +4,7 @@ from gelb.frontend.ASTBaseVisitor import ASTBaseVisitor
 from gelb.frontend.visitor_mixins import ProgramTraversalMixin
 from gelb.gelb_ast.ASTNodes import *
 from gelb.utils.exceptions import GeLBExTypeError
+from gelb.type_table import UnifiedTypeTable as Types
 from gelb.midware.inline_functions import (
     call_chain_text, value_of_call_text)
 
@@ -100,10 +101,19 @@ class DivisionByZeroValidator(ASTBaseVisitor, ProgramTraversalMixin):
         division)."""
         self.visit(node.left, ast_root_node)
         self.visit(node.right, ast_root_node)
-        base = self._unwrapped(node.left)
-        exponent = self._unwrapped(node.right)
-        if isinstance(base, IntLiteral_N) and base.value == 0 \
-                and isinstance(exponent, IntLiteral_N) and exponent.value < 0:
+        # Inspect the promoted result before looking through conversions at the leaves.
+        if node.canonical_type is not None and node.canonical_type.dtype in Types.real_types:
+            return node
+        for base, exponent in self._power_elements(node.left, node.right):
+            if not isinstance(base, IntLiteral_N) or base.value != 0:
+                continue
+            if isinstance(exponent, UnaryMinusExpr_N):
+                operand = self._unwrapped(exponent.value)
+                negative = isinstance(operand, IntLiteral_N) and operand.value > 0
+            else:
+                negative = isinstance(exponent, IntLiteral_N) and exponent.value < 0
+            if not negative:
+                continue
             raise GeLBExTypeError(
                 node,
                 "Division by zero: 0 raised to a negative integer power"
@@ -115,9 +125,25 @@ class DivisionByZeroValidator(ASTBaseVisitor, ProgramTraversalMixin):
 
     @staticmethod
     def _unwrapped(node):
-        while isinstance(node, TypePromotionNode_N):
-            node = node.expr
+        while isinstance(node, (TypePromotionNode_N, BroadcastNode_N)):
+            node = node.expr if isinstance(node, TypePromotionNode_N) else node.scalar_expr
         return node
+
+    @classmethod
+    def _power_elements(cls, base, exponent):
+        base, exponent = cls._unwrapped(base), cls._unwrapped(exponent)
+        arrays = (Array1DLiteral_N, Array2DLiteral_N)
+        if isinstance(base, arrays) and isinstance(exponent, arrays):
+            for left, right in zip(base.value.elements, exponent.value.elements):
+                yield from cls._power_elements(left, right)
+        elif isinstance(base, arrays):
+            for left in base.value.elements:
+                yield from cls._power_elements(left, exponent)
+        elif isinstance(exponent, arrays):
+            for right in exponent.value.elements:
+                yield from cls._power_elements(base, right)
+        else:
+            yield base, exponent
 
     @staticmethod
     def _is_effectively_zero(node):
@@ -125,14 +151,18 @@ class DivisionByZeroValidator(ASTBaseVisitor, ProgramTraversalMixin):
 
         Returns (is_zero: bool, description: str).
         """
+        node = DivisionByZeroValidator._unwrapped(node)
         if isinstance(node, IntLiteral_N) and node.value == 0:
             return True, "integer literal 0"
         if isinstance(node, RealLiteral_N) and node.value == 0.0:
             return True, "real literal 0.0"
         if isinstance(node, BoolLiteral_N) and node.value == "false":
             return True, "boolean 'false' (promoted to 0)"
-        if isinstance(node, TypePromotionNode_N):
-            return DivisionByZeroValidator._is_effectively_zero(node.expr)
+        if isinstance(node, (Array1DLiteral_N, Array2DLiteral_N)):
+            for leaf in node.value.elements:
+                zero, description = DivisionByZeroValidator._is_effectively_zero(leaf)
+                if zero:
+                    return True, "an array element: " + description
         return False, ""
     
     # Standard block traversal methods

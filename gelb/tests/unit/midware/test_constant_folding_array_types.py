@@ -6,6 +6,10 @@ These tests verify that ConstantFoldingVisitor preserves the universal
 ArrayDataType_N type inference after folding constant expressions.
 """
 
+import pytest
+
+from gelb.compiler_pipeline import compile_source, PipelineProfile
+from gelb.utils.exceptions import GeLBExTypeError
 from gelb.gelb_ast.ASTNodes import *
 from gelb.midware.ConstantFoldingVisitor import ConstantFoldingVisitor
 from gelb.tests.test_utils import get_typed_ast
@@ -320,21 +324,95 @@ class TestArrayElementwiseArithmeticFolding:
         assert isinstance(b.inferred_type, ArrayDataType_N)
         assert b.inferred_type.element_dtype == "real"
 
-    def test_div_and_pow_intentionally_not_folded(self):
-        """Element-wise array division and exponentiation are
-        deliberately NOT folded (to avoid integer-vs-real semantic
-        traps for div, and because pow over arrays isn't an idiom).
-        These should pass through as raw ``Div_N`` / ``Pow_N``
-        nodes -- a backend that hits them is responsible for emit."""
-        src = self._wrap(
-            "            const array[real, 3] A = {2.0, 4.0, 8.0};\n"
-            "            const array[real, 3] B = {1.0, 2.0, 4.0};\n"
-            "            const array[real, 3] Q = A / B;"
-        )
+    def test_constant_array_arithmetic_in_extents_and_runtime_reads(self):
+        source = self._wrap("const array[int, 2] K = {1, 2};"
+                            "const array[int, 2] S = 2 * K; const int N = S[1];"
+                            "const array[real32, 2] H = {16777216.0, 1.0};"
+                            "const array[real32, 2] F = H + real32(1.0);")
+        source = source.replace("rho = f.in[x | 0];",
+                                "array[int, N] p = {1, 2, 3, 4}; "
+                                "array[int, 2] r = K * x; rho = real(r[0] + p[1]);")
+        folded = self._fold(source)
+        assert [leaf.value for leaf in self._const_value(folded, "F").value] == [16777216, 2]
+        p, r = folded.gauges[0].stmts.elements[:2]
+        assert p.data_type.shape.value == 4
+        assert isinstance(r.initial_value.left, Identifier_N)
+        assert r.initial_value.left.name == "K"
+
+    def test_constant_division_and_power_fold_to_vectors(self):
+        src = self._wrap("const array[real, 3] A = {2.0, 4.0, 8.0};"
+                         "const array[real, 3] B = {1.0, 2.0, 4.0};"
+                         "const array[real, 3] Q = A / B;"
+                         "const array[real, 3] P = A ^ 2;")
         folded = self._fold(src)
-        q = self._const_value(folded, "Q")
-        # Should NOT fold to an Array1DLiteral_N -- passes through as Div_N
-        assert not isinstance(q, Array1DLiteral_N)
+        for name, expected in [("Q", [2, 2, 2]), ("P", [4, 16, 64])]:
+            array = self._const_value(folded, name)
+            assert isinstance(array, Array1DLiteral_N)
+            assert [v.value for v in array.value] == expected
+
+    @pytest.mark.parametrize("expression, expected", [
+        ("M + M", [[4, 8], [12, 16]]), ("10 - M", [[8, 6], [4, 2]]),
+        ("2 * M", [[4, 8], [12, 16]]), ("M / 2", [[1, 2], [3, 4]]),
+        ("M ^ 2", [[4, 16], [36, 64]]), ("-M", [[-2, -4], [-6, -8]]),
+    ])
+    def test_folded_integer_matrix(self, expression, expected):
+        source = self._wrap("const array[int, {2, 2}] M = {{2, 4}, {6, 8}};"
+                            "const array[int, {2, 2}] R = " + expression + ";")
+        value = self._const_value(self._fold(source), "R")
+        assert isinstance(value, Array2DLiteral_N)
+        assert [[v.value for v in row.value] for row in value.value] == expected
+
+    @pytest.mark.parametrize("decl, message", [
+        ("const array[int, 2] R = A / {1, 0};", "Division by zero"),
+        ("const array[int, {2,2}] R = M / 0;", "Division by zero"),
+        ("const array[int, {2,2}] R = M / {{1,0},{2,3}};", "Division by zero"),
+        ("const array[int, 2] R = A ^ (-1);", "negative integer power"),
+        ("const array[int, 2] R = A ^ {-1, 2};", "negative integer power"),
+        ("const array[int, 2] R = 0 ^ {-1, 2};", "negative integer power"),
+        ("const array[int, {2,2}] R = M ^ (-1);", "negative integer power"),
+        ("const array[int8, 2] R = -K;", "integer overflow"),
+        ("const array[int8, 2] R = K + K;", "integer overflow"),
+    ])
+    def test_array_arithmetic_diagnostics(self, decl, message):
+        source = self._wrap("const array[int, 2] A = {0, 1};"
+                            "const array[int, {2,2}] M = {{0,1},{2,3}};"
+                            "const array[int8, 2] K = {-128, 10};" + decl)
+        with pytest.raises(GeLBExTypeError, match=message):
+            compile_source(source, PipelineProfile.CODEGEN)
+
+    @pytest.mark.parametrize("expr, extent", [
+        ("K / 2", 12), ("K - 3", 12), ("K ^ 2", 45), ("-K", 3),
+    ])
+    def test_elementwise_arithmetic_resolves_extent(self, expr, extent):
+        source = self._wrap("const array[int, 2] K = {2, 6};"
+                            f"const array[int, 2] S = {expr}; const int N = 9 + S[1];")
+        source = source.replace("rho = f.in[x | 0];",
+                                "array[real, N] r; rho = f.in[x | 0];")
+        ast = get_typed_ast(source)
+        assert ast.gauges[0].stmts[0].data_type.shape.value == extent
+
+    @pytest.mark.parametrize("profile", list(PipelineProfile))
+    @pytest.mark.parametrize("dtype, literal", [
+        ("real", "{real(x) + 0.5, 0}"), ("real", "{0, real(x) + 0.5}"),
+        ("real32", "{real32(x), 0}"), ("int", "{0, x + 1}"),
+    ])
+    def test_negative_power_uses_promoted_element_type(self, profile, dtype, literal):
+        source = self._wrap("const int K = 1;").replace(
+            "rho = f.in[x | 0];", f"array[{dtype}, 2] r = {literal} ^ (-1); rho = real(r[0]);")
+        if dtype == "int":
+            with pytest.raises(GeLBExTypeError, match="0 raised to a negative integer power"):
+                compile_source(source, profile)
+        else:
+            compile_source(source, profile)
+
+    def test_power_checks_corresponding_elements(self):
+        source = self._wrap("const array[int, 2] R = {0, 1} ^ {2, -1};")
+        # A runtime leaf keeps the power visible to the zero-divisor pass.
+        dynamic = source.replace("rho = f.in[x | 0];",
+                                          "array[int, 2] r = {0, x + 1} ^ {2, -1}; rho = real(r[0]);")
+        compile_source(dynamic, PipelineProfile.CODEGEN)
+        ast = compile_source(source, PipelineProfile.CODEGEN).ast
+        assert [leaf.value for leaf in self._const_value(ast, "R").value] == [0, 1]
 
 
 class TestConstantFoldingArrayTypeIntegration:

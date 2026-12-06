@@ -205,8 +205,8 @@ def test_global_matrix_intrinsics_still_fold(profile):
 
 
 @pytest.mark.parametrize(("name", "declaration"), [
-    ("inverse", "const array[real, {2, 2}] R = inverse(2.0 * M);"),
-    ("determinant", "const real D = determinant(M + M);"),
+    ("inverse", "const array[real, {2, 2}] R = inverse(M / (1.0 - 1.0));"),
+    ("determinant", "const real D = determinant(M / (1.0 - 1.0));"),
 ])
 def test_unfolded_matrix_diagnostic_also_fits_global_constants(name, declaration):
     source = _program("v = f.in[x | 0];", constants=_MATRIX + declaration)
@@ -216,3 +216,11 @@ def test_unfolded_matrix_diagnostic_also_fits_global_constants(name, declaration
     assert f"Evaluate {name}() in global_constants" in str(error.value)
     line, column = error.value._source_location()
     assert source.splitlines()[line - 1][column:].startswith(f"{name}(")
+
+
+@pytest.mark.parametrize("profile", list(PipelineProfile))
+def test_global_matrix_intrinsics_fold_array_expressions(profile):
+    constants = (_MATRIX + "const array[real, {2, 2}] R = inverse(2.0 * M); "
+                 "const array[real, {2, 2}] S = inverse(-M); "
+                 "const real D = determinant(M + M);")
+    compile_source(_program("v = R[0, 0] + S[0, 0] + D;", constants=constants), profile)
