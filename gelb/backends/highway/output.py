@@ -66,10 +66,14 @@ class OutputEmitMixin:
         self._emit('')
         self._emit(f'GELB_NC(nc_create({cpp_string(nc_path)}, '
                    f'NC_CLOBBER | NC_NETCDF4, &gelb_ncid));')
+        def text_attribute(varid, name, value):
+            length = len(value.encode('utf-8'))
+            self._emit(f'GELB_NC(nc_put_att_text(gelb_ncid, {varid}, "{name}", '
+                       f'{length}, {cpp_string(value)}));')
+
+        text_attribute('NC_GLOBAL', 'Conventions', 'CF-1.6')
         if self.ast.simulation_description is not None:
-            desc = description_text(self.ast.simulation_description)
-            self._emit(f'GELB_NC(nc_put_att_text(gelb_ncid, NC_GLOBAL, '
-                       f'"description", {len(desc.encode("utf-8"))}, {cpp_string(desc)}));')
+            text_attribute('NC_GLOBAL', 'description', description_text(self.ast.simulation_description))
         for a in axes:
             self._emit(f'GELB_NC(nc_def_dim(gelb_ncid, "{a}", g__n{a}, '
                        f'&gelb_dim_{a}_id));')
@@ -80,6 +84,11 @@ class OutputEmitMixin:
                        f'&gelb_dim_{a}_id, &gelb_coord_{a}_id));')
         self._emit('GELB_NC(nc_def_var(gelb_ncid, "time", NC_INT, 1, '
                    '&gelb_dim_time_id, &gelb_coord_time_id));')
+        for coord in [*axes, 'time']:
+            varid = f'gelb_coord_{coord}_id'
+            units = 'time steps since start of simulation' if coord == 'time' else '1'
+            text_attribute(varid, 'units', units)
+            text_attribute(varid, 'long_name', coord)
         # Var dim list: [time, y, x] for 2-D; [time, x] for 1-D.
         var_dim_list = ['gelb_dim_time_id'] + [f'gelb_dim_{a}_id'
                                                for a in rev_axes]
@@ -94,7 +103,18 @@ class OutputEmitMixin:
                            f'{{ {", ".join(var_dim_list)} }};')
                 self._emit(f'  GELB_NC(nc_def_var(gelb_ncid, "{vname}", '
                            f'{nc_type}, {slab_rank}, dims, '
-                           f'&gelb_varid_{vname})); }}')
+                           f'&gelb_varid_{vname}));')
+                varid = f'gelb_varid_{vname}'
+                self._indent += 1
+                if nc_type in ('NC_FLOAT', 'NC_DOUBLE'):
+                    kind = 'float' if nc_type == 'NC_FLOAT' else 'double'
+                    self._emit(f'const {kind} gelb_fill = std::numeric_limits<{kind}>::quiet_NaN();')
+                    self._emit(f'GELB_NC(nc_put_att_{kind}(gelb_ncid, {varid}, "_FillValue", '
+                               f'{nc_type}, 1, &gelb_fill));')
+                text_attribute(varid, 'units', '1')
+                text_attribute(varid, 'long_name', vname)
+                self._indent -= 1
+                self._emit('}')
         self._emit('GELB_NC(nc_enddef(gelb_ncid));')
         self._emit('// Coordinate variables')
         for a in axes:

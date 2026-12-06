@@ -1719,3 +1719,30 @@ def test_long_output_path_and_description(tmp_path):
     subprocess.run([exe], cwd=tmp_path, check=True)
     with netCDF4.Dataset(output) as ds:
         assert ds.description == description
+
+
+def test_netcdf_real_gauge_metadata():
+    source = _program_with_real_gauge().replace(
+        '(real val)', '(real val, real32 small, int count, bool active)').replace(
+        'val = f.in[x | 0];', 'val = f.in[x | 0]; small = real32(val); count = x; active = x > 0;')
+    code = _generate(source)
+    assert 'use ieee_arithmetic' in code
+    assert 'use ieee_arithmetic' not in _generate(source, output_mode='stdout')
+    assert "NF90_GLOBAL, 'Conventions', 'CF-1.6'" in code
+    assert "gelb_coord_time_id, 'units', 'time steps since start of simulation'" in code
+    for name in ('val', 'small', 'count', 'active'):
+        var = f'gelb_varid_g_{name}'
+        assert f"{var}, 'units', '1'" in code
+        assert f"{var}, 'long_name', '{name}'" in code
+        if name in ('count', 'active'):
+            assert f"{var}, '_FillValue'" not in code
+        else:
+            zero = '0.0_4' if name == 'small' else '0.0d0'
+            assert f"{var}, '_FillValue', ieee_value({zero}, ieee_quiet_nan)" in code
+
+
+@pytest.mark.parametrize('dtype', ['real', 'real32', 'real64'])
+def test_single_real_output_imports_ieee(dtype):
+    source = _program_with_real_gauge().replace('(real val)', f'({dtype} val)').replace(
+        'val = f.in[x | 0];', f'val = {dtype}(f.in[x | 0]);')
+    assert 'use ieee_arithmetic' in [line.strip() for line in _generate(source).splitlines()]

@@ -278,7 +278,10 @@ class FortranCodeGenerator(FortranIdentifierScope):
         self._indent += 1
         if use_netcdf:
             self._emit('use netcdf')
-        if (self._partial_gauge_outputs or self._poison_uninit
+        real_fill = use_netcdf and output_layout is not None and any(
+            vtype in ('real', 'real32', 'real64')
+            for _, vtype in self._gauge_output_vars(output_layout))
+        if (real_fill or self._partial_gauge_outputs or self._poison_uninit
                 or self._uses_real_minmax or self.backend_context.program_facts.uses_nonfinite):
             self._emit('use ieee_arithmetic')
         self._emit('implicit none')
@@ -1346,12 +1349,15 @@ class FortranCodeGenerator(FortranIdentifierScope):
         self._emit('')
 
         # Global attributes
+        def attribute(varid, name, expression):
+            self._emit(f"call gelb_nc_check(nf90_put_att(gelb_ncid, {varid}, '{name}', {expression}))")
+
+        attribute('NF90_GLOBAL', 'Conventions', "'CF-1.6'")
         sim_desc = ''
         if hasattr(self.ast, 'simulation_description') and \
                 self.ast.simulation_description is not None:
             sim_desc = description_text(self.ast.simulation_description)
-        self._emit(f"call gelb_nc_check(nf90_put_att(gelb_ncid, NF90_GLOBAL, "
-                   f"'description', {fortran_string(sim_desc)}))")
+        attribute('NF90_GLOBAL', 'description', fortran_string(sim_desc))
         self._emit('')
 
         # Define spatial dimensions
@@ -1376,6 +1382,11 @@ class FortranCodeGenerator(FortranIdentifierScope):
                        f"gelb_coord_{dim_name}_id))")
         self._emit("call gelb_nc_check(nf90_def_var(gelb_ncid, 'time', "
                    "NF90_INT, gelb_dim_time_id, gelb_coord_time_id))")
+        for coord in [*_DIM_NAMES[:d], 'time']:
+            varid = f'gelb_coord_{coord}_id'
+            units = 'time steps since start of simulation' if coord == 'time' else '1'
+            attribute(varid, 'units', fortran_string(units))
+            attribute(varid, 'long_name', fortran_string(coord))
         self._emit('')
 
         # Define gauge output variables (NetCDF names stay unprefixed)
@@ -1387,6 +1398,12 @@ class FortranCodeGenerator(FortranIdentifierScope):
                        f"'{vname}', {nc_type}, "
                        f"(/{dim_ids_with_time}/), "
                        f"gelb_varid_{self._symbol_name(vname)}))")
+            varid = f'gelb_varid_{self._symbol_name(vname)}'
+            if nc_type in ('NF90_FLOAT', 'NF90_DOUBLE'):
+                zero = '0.0_4' if nc_type == 'NF90_FLOAT' else '0.0d0'
+                attribute(varid, '_FillValue', f'ieee_value({zero}, ieee_quiet_nan)')
+            attribute(varid, 'units', "'1'")
+            attribute(varid, 'long_name', fortran_string(vname))
         self._emit('')
 
         # End define mode
