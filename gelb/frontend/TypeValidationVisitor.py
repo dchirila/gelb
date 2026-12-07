@@ -851,8 +851,9 @@ class TypeValidationVisitor(ASTBaseVisitor, ProgramTraversalMixin):
             )
         else:
             # Multi-dimensional array, or non-static shape
-            n_dims = (len(shape.elements)
-                      if isinstance(shape, List_N) else 'unknown')
+            extents = getattr(shape, 'value', shape)
+            n_dims = (len(extents.elements)
+                      if isinstance(extents, List_N) else 'unknown')
             raise GeLBExTypeError(
                 node,
                 f"Destructuring RHS must be a 1D array; got an array "

@@ -103,11 +103,11 @@ class TestScalarToArrayBroadcasting:
         assert shape_elements[0].value == 3
         assert shape_elements[1].value == 4
     
-    def test_broadcast_bool_to_bool_array_3d(self):
-        """Test broadcasting boolean scalar to 3D bool array."""
+    def test_broadcast_bool_to_bool_array_2d(self):
+        """Test broadcasting boolean scalar to 2D bool array."""
         test_program = minimal_gelb_program_3d(
             initializer_content="""
-                array[bool, {2, 2, 2}] flags;
+                array[bool, {2, 2}] flags;
                 flags = true;
             """
         )

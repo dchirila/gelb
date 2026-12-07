@@ -389,19 +389,21 @@ class TypeInferenceVisitor(ASTBaseVisitor, BinaryOperationMixin, ProgramTraversa
         
         base_type = array_type.element_dtype
         
-        # Get array dimensions first to check for too many indices
+        # Get array dimensions first to check the index count
         original_shape = self._get_shape_if_array(array_type)
         original_dimensions = self._extract_dimension_sizes(original_shape, ast_root_node)
         
-        # Check for too many indices before proceeding
-        if len(node.element_ranges.elements) > len(original_dimensions):
+        # Every axis needs a range, even when the selection reduces its rank.
+        if len(node.element_ranges.elements) != len(original_dimensions):
             # Determine user-friendly description
             if len(original_dimensions) == 0:
                 type_description = "scalar"
                 hint = f"'{array_name_str}' is a scalar value and cannot be indexed. Only arrays can be indexed with []"
             else:
                 type_description = f"{len(original_dimensions)}D array"
-                hint = f"Remove {len(node.element_ranges.elements) - len(original_dimensions)} index(es) to match the array dimensions"
+                missing = len(original_dimensions) - len(node.element_ranges.elements)
+                action = "Add" if missing > 0 else "Remove"
+                hint = f"{action} {abs(missing)} index(es) to match the array dimensions"
             
             raise GeLBExTypeError(
                 node,

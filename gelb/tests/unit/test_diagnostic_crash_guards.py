@@ -51,14 +51,13 @@ def _gelbc(path, *, seed=1, machine=False):
 @pytest.mark.parametrize("profile", list(PipelineProfile))
 @pytest.mark.parametrize(("call", "message"), [
     ("matmul(1.0, V)", "First argument to 'matmul' must be a 2D array"),
-    ("matmul(T, V)", "First argument to 'matmul' must be a 2D array"),
+    ("matmul(V, V)", "First argument to 'matmul' must be a 2D array"),
     ("matmul(M, 1.0)", "Second argument to 'matmul' must be a 1D or 2D array"),
     ("matmul(M, f.in[x | 2:2])", "Second argument to 'matmul' must be a 1D or 2D array"),
-    ("matmul(M, T)", "Second argument to 'matmul' must be a 1D or 2D array"),
 ])
 def test_matmul_invalid_ranks_are_located(profile, call, message):
     source = _program(
-        "array[real, {2, 2, 2}] T; " f"array[real, 2] r = {call}; v = r[0];",
+        f"array[real, 2] r = {call}; v = r[0];",
         constants=_MATRIX + "const array[real, 2] V = {1.0, 4.0};",
     )
     with pytest.raises(GeLBExTypeError, match=message) as error:
@@ -224,3 +223,86 @@ def test_global_matrix_intrinsics_fold_array_expressions(profile):
                  "const array[real, {2, 2}] S = inverse(-M); "
                  "const real D = determinant(M + M);")
     compile_source(_program("v = R[0, 0] + S[0, 0] + D;", constants=constants), profile)
+
+
+@pytest.mark.parametrize('profile', list(PipelineProfile))
+@pytest.mark.parametrize('rank', [3, 16])
+@pytest.mark.parametrize('scope', ['global', 'initializer', 'dynamic', 'gauge', 'parameter', 'output'])
+def test_declared_rank_limit_before_type_inference(profile, rank, scope):
+    """The rank limit covers declarations and signatures in every profile."""
+    shape = '{' + ', '.join(['2'] * rank) + '}'
+    dtype = f'array[real, {shape}]'
+    source = _program('v = 1.0;')
+    if scope == 'global':
+        # Pass 15 rejects the type before checking the initializer's shape.
+        source = _program('v = 1.0;', constants=f'const {dtype} M = {{1.0, 2.0}};')
+    elif scope == 'parameter':
+        source = _program('v = 1.0;', functions=f'function F({dtype} m) -> (real r) {{ r = 0.0; }}')
+    elif scope == 'output':
+        source = _program('v = 1.0;', functions=f'function F() -> ({dtype} r) {{ r = 0.0; }}')
+    else:
+        anchor = {'initializer': 'initializer Init {', 'dynamic': 'dynamic Step {',
+                  'gauge': 'gauge Out -> (real v) {'}[scope]
+        source = source.replace(anchor, anchor + f' {dtype} m;')
+    with pytest.raises(GeLBExTypeError, match=rf'Arrays have rank at most 2 \(got {rank} dimensions\)') as error:
+        compile_source(source, profile)
+    line, column = error.value._source_location()
+    assert source.splitlines()[line - 1][column:].startswith(dtype)
+
+
+@pytest.mark.parametrize('profile', list(PipelineProfile))
+@pytest.mark.parametrize('rank', [3, 4])
+def test_bare_literal_rank_limit_remains_reachable(profile, rank):
+    """An undeclared higher-rank literal still reaches the literal validator."""
+    value = '{1.0, 2.0}'
+    for _ in range(rank - 1):
+        value = '{' + value + ', ' + value + '}'
+    with pytest.raises(GeLBExTypeError, match='Array literals have rank at most 2'):
+        compile_source(_program(f'v = sum({value});'), profile)
+
+
+@pytest.mark.parametrize('profile', list(PipelineProfile))
+@pytest.mark.parametrize('rhs', ['m', '{{1.0, 2.0}, {3.0, 4.0}}'])
+def test_destructuring_matrix_names_its_rank(profile, rhs):
+    """A matrix is not a one-dimensional destructuring source."""
+    body = 'array[real, {2, 2}] m = 1.0; real a; real b; ' + f'{{a, b}} = {rhs}; v = a;'
+    with pytest.raises(GeLBExTypeError, match='Destructuring RHS must be a 1D array; got an array with 2 dimensions'):
+        compile_source(_program(body), profile)
+
+
+@pytest.mark.parametrize('profile', list(PipelineProfile))
+@pytest.mark.parametrize('name', ['m', 'M'], ids=['local', 'global'])
+@pytest.mark.parametrize('index', ['1', '0:1'], ids=['element', 'slice'])
+@pytest.mark.parametrize('store', [False, True], ids=['read', 'store'])
+def test_matrix_selection_requires_an_index_for_each_axis(profile, name, index, store):
+    """Both reads and stores must name every axis before shape reduction."""
+    selection = f'{name}[{index}]'
+    use = f'{selection} = 1.0; v = 0.0;' if store else f'v = sum({selection});'
+    source = _program('array[real, {2, 2}] m = M; ' + use, constants=_MATRIX)
+    with pytest.raises(GeLBExTypeError, match=f"Cannot index 2D array '{name}' with 1 indices") as error:
+        compile_source(source, profile)
+    line, column = error.value._source_location()
+    assert source.splitlines()[line - 1][column:].startswith(selection)
+    assert 'Add 1 index(es)' in str(error.value)
+
+
+@pytest.mark.parametrize('backend', ['cpu_fortran_serial', 'cpu_highway', 'gpu_cuda_cpp'])
+@pytest.mark.parametrize('name', ['m', 'M'], ids=['local', 'global'])
+@pytest.mark.parametrize('index', ['1', '0:1'], ids=['element', 'slice'])
+@pytest.mark.parametrize('store', [False, True], ids=['read', 'store'])
+def test_matrix_missing_axis_is_located_before_backend_emission(tmp_path, backend, name, index, store):
+    selection = f'{name}[{index}]'
+    use = f'{selection} = 1.0; v = 0.0;' if store else f'v = sum({selection});'
+    path = tmp_path / 'source.gelb'
+    path.write_text(_program('array[real, {2, 2}] m = M; ' + use, constants=_MATRIX))
+    output = tmp_path / 'generated'
+    env = dict(os.environ)
+    env.pop('PYTEST_CURRENT_TEST', None)
+    result = subprocess.run(
+        [sys.executable, '-P', '-m', 'gelb.gelbc', str(path), '-b', backend, '-o', str(output)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1
+    assert f"Cannot index 2D array '{name}' with 1 indices" in result.stdout
+    assert '[Problem]' in result.stdout and '->' in result.stdout
+    assert 'Traceback' not in result.stdout + result.stderr
+    assert not output.exists()
