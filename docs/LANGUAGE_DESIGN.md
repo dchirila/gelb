@@ -98,7 +98,7 @@ always known at compile time.
 compile-time-foldable expression. The compiler accepts:
 
 - An integer literal (`9`, `27`)
-- An array literal of integer literals (`{3, 3}`, `{2, 3, 4}`)
+- A pair of integer literals (`{3, 3}`, `{2, 3}`); arrays have rank at most two
 - A reference to a global `const` declared with an integer expression
 - An arithmetic expression composed of any of the above
 
@@ -184,19 +184,19 @@ w = -(a + b);    // Unary minus applied to expression
 
 ## Assignment Statements
 
-### Array selection assignments (Future consideration)
+### Array selection assignments
 
-**Decision**: Direct assignment to array element selections (e.g., `my_array[0:10, 5] = 42;`) is not yet implemented.
+**Decision**: One- and two-dimensional local arrays support element and slice
+assignments on every backend. Bounds are compile-time constants and inclusive.
+A scalar right-hand side broadcasts over the selection; an array right-hand
+side must match its shape and follows the ordinary element-type store rule.
+All right-hand values are evaluated before any selected element is written:
+`a[1:2] = a[0:1];` and `m[0, :] = m[:, 0];` preserve the original source values.
 
-**Rationale**:
-- Prioritized getting core functionality working first
-- The grammar rule `array_selection_assignment_stmt` is sketched but commented out
-- Will be added in future versions to complement existing assignment types
-
-**Current assignment types**:
-- `variable_assignment_stmt` — scalar variables
-- `lattice_out_selection_assignment_stmt` — lattice output selections
-- `destructuring_assignment_stmt` — multi-target assignment from a function call or 1D array (see below)
+The grammar's `array_selection_assignment_stmt` complements whole-variable,
+lattice-output and destructuring assignments. Matrix locals, parameters and
+outputs also support `sum`, `transpose`, and matrix-vector or matrix-matrix
+`matmul` on all backends.
 
 ### Destructuring assignment
 
@@ -245,7 +245,7 @@ Fortran uses `associate` for a non-literal RHS or when a later literal
 element reads an earlier target. Highway and CUDA lower the RHS to a
 local array before the scalar stores.
 
-Array literals have at most two dimensions. Numeric literals use the common type of all
+Arrays and array literals have at most two dimensions. Numeric literals use the common type of all
 their elements, regardless of order. A length-one vector used as an
 element contributes its scalar value. Convert explicitly to combine
 boolean and numeric values in a literal.
@@ -887,8 +887,9 @@ operations in the right operand when the left operand decides the result.
 On Fortran this holds in optimized builds. The compiler evaluates
 `random()` draws, user-function calls, and non-identifier `dot_prod`
 arguments with the statement. On Highway and CUDA the same applies to
-non-identifier `matmul` vector arguments and 1-D `sum` arguments that
-are neither names nor direct lattice slices. Guard a divisor itself with
+non-identifier `transpose` arguments, either non-identifier `matmul`
+argument, and 1-D or 2-D `sum` arguments that are neither names nor direct
+lattice slices. Guard a divisor itself with
 `10 / max(t, 1)`. Array `&&` and `||` evaluate both operands and apply
 their operator element by element.
 

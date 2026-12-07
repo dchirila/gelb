@@ -536,7 +536,8 @@ variable.  To keep an expression in single precision, write
 3.0;`` in ``global_constants``).  The full promotion table,
 including what the intrinsics return, is in :doc:`19_numerical_semantics`.
 
-Array literals have at most two dimensions. Numeric leaves share a common
+Arrays and array literals have at most two dimensions: 1-D vectors and
+2-D matrices. Numeric leaves share a common
 type regardless of order: ``{2, 0.5, 0}`` contains three real values.
 Use an explicit conversion when combining boolean and numeric values.
 
@@ -555,6 +556,12 @@ Array types couple element type and shape into a single type:
     array[real, 9]           // 9-element 1D array of real
     array[real, {3, 3}]      // 3x3 matrix
     array[int, 4]            // 4-element int vector
+
+Two-dimensional locals work on every backend, including function parameters
+and outputs, ``sum``, ``transpose`` and ``matmul``. Element and slice reads
+and assignments work for both vectors and matrices. Slice bounds are inclusive;
+``m[0, :] = m[:, 0];`` saves the entire right-hand side before writing the row,
+so overlapping selections are simultaneous.
 
 Each type name doubles as an explicit cast intrinsic:
 ``int(3.7)`` yields ``3``, ``real(n)`` promotes an int to real,
@@ -596,8 +603,9 @@ operations in the right operand when the left operand decides the result.
 Fortran does this in optimized builds. The compiler evaluates
 ``random()`` draws, user-function calls and non-identifier ``dot_prod``
 arguments with the statement. On Highway and CUDA it also evaluates
-non-identifier ``matmul`` vector arguments and 1-D ``sum`` arguments
-that are neither names nor direct lattice slices with the statement.
+non-identifier ``transpose`` arguments, either non-identifier ``matmul``
+argument, and 1-D or 2-D ``sum`` arguments that are neither names nor direct
+lattice slices with the statement.
 Guard a divisor directly, for example with ``10 / max(t, 1)``.
 Array ``&&`` and ``||`` evaluate both operands element by element.
 

@@ -11,6 +11,12 @@ versions follow upstream end of life and can change in any release.
 
 ### Added
 
+- Support two-dimensional local arrays on `cpu_highway` and `gpu_cuda_cpp`,
+  including declarations, element and slice reads and writes, `sum`,
+  `transpose`, local-matrix and matrix-matrix `matmul`, function parameters
+  and outputs, and `upstream_dfs` assigned outside a declaration.
+- Support simultaneous one- and two-dimensional element and slice assignments
+  on all backends, including overlapping source and target selections.
 - All backends write CF-1.6 metadata on NetCDF output files, including time
   units and names and units for coordinates and gauge fields. ParaView can
   open 1-D, 2-D and 3-D output directly when the file contains no 64-bit
@@ -32,6 +38,10 @@ versions follow upstream end of life and can change in any release.
 
 ### Changed
 
+- Reject array declarations, function parameters and outputs of rank greater
+  than two with a source-located error in every compiler profile.
+- Two-dimensional `random()` array broadcasts draw once per element, row by
+  row, on all backends instead of broadcasting a single draw on Fortran.
 - Fortran programs that call `random()` now mix the full 64-bit seed before
   initializing the generator. Seeded streams differ from earlier releases;
   runs with the same seed remain repeatable within a backend.
@@ -95,6 +105,8 @@ versions follow upstream end of life and can change in any release.
 
 ### Fixed
 
+- Destructuring a two-dimensional array reports "2 dimensions" instead of
+  "unknown dimensions".
 - Nearby Fortran seeds such as `1`, `2`, and `3` produce distinct initial
   draws. Signed 64-bit seeds compile without `-fno-range-check` and retain
   their high bits under `gelb-run`.

@@ -124,6 +124,8 @@ Frontend
    of declaration order. It uses the declaration block's typed constants
    and, in initializers, dynamics and gauges, active grid dimensions.
    Extents must be positive integers; shapes become literal dimensions.
+   Declarations and function signatures with more than two dimensions are
+   rejected here in every profile, before type inference.
 ``infer_types``, ``promote_types``, ``validate_types``
    :source:`gelb/frontend/TypeInferenceVisitor.py` sets
    ``inferred_type`` on every expression,
@@ -332,7 +334,30 @@ its unchanged Stage-2 AST and independent whole-array lowering.
 Diagnostics, program analysis, ``--stencils`` and ``--show-mapping`` stop
 before this preparation.
 
-``lower_array_destructuring`` first evaluates each one-dimensional array RHS
+``flatten_rank2_locals`` in :source:`gelb/midware/c_family_rank2.py` runs
+first. It flattens matrix locals and values in row-major order: element
+``m[r, c]`` of an ``R`` by ``C`` matrix becomes element ``r*C+c`` of a
+vector. Matrix literals concatenate their rows; global matrix values and
+slices become scalar element lists. Global constants keep their declared
+two-dimensional storage. ``transpose`` and every ``matmul`` except a global
+constant matrix times a vector become element lists of scalar expressions.
+Non-identifier operands are bound to typed temporaries first; inner products
+add their promoted terms from left to right. The existing constant-matrix
+vector path keeps its zero pruning and emission.
+
+The same pass binds a multi-element local store's complete RHS to
+``gelb_store_k`` before emitting single-element stores, preserving overlapping
+slice assignments. An ``upstream_dfs`` RHS outside a declaration is also
+bound first. Selection index lists live in the pass, not on AST nodes.
+Canonical types are refreshed inside the pass before later preparation steps.
+The emitters need only a single-element local store and a scalar two-index
+read of a global matrix; CUDA inherits both from Highway.
+
+Draw sequencing retains a two-dimensional temporary's shape for Fortran,
+which fills it with nested row-major loops. C-family preparation flattens
+that temporary and uses the existing per-element vector draw path.
+
+``lower_array_destructuring`` then evaluates each one-dimensional array RHS
 once in a registered block-local ``gelb_destr_k`` temporary. It reads each
 element into its target with the appropriate scalar conversion. Saving the
 RHS first preserves simultaneous assignment when targets also occur in it.
@@ -358,7 +383,8 @@ Next, ``lift_sum_args`` binds one-dimensional ``sum`` arguments that are
 expressions other than bare identifiers or direct lattice DF slices to
 typed locals named ``gelb_sum_in_k``. These declarations use the same
 dependency order and per-block naming rules as the ``matmul`` lifts.
-This step leaves multidimensional reductions alone.
+Matrix values have already been flattened, so this also prepares 2-D
+``sum`` expressions.
 
 Pass 48, ``expand_literal_slice_stores``, expands a literal-bearing lattice
 slice store into independent scalar stores, including partial slices and
@@ -375,10 +401,10 @@ lattice reads from their own slice origin, and keeps scalar reductions'
 whole-array operands and singleton coercions intact. Streaming velocity
 sets and untyped multidimensional literal wrappers are syntax, not value
 literals. Residual inline literals and slices in unsupported matrix
-arguments, scalar statements, array-element stores or expressions containing
-unsupported array intrinsics receive a located ``GeLBExTypeError`` advising
-a local array binding. Multidimensional local arrays retain their existing
-backend rejection.
+arguments, scalar statements or expressions containing unsupported array
+intrinsics receive a located ``GeLBExTypeError`` advising a local array
+binding. In particular, ``upstream_dfs`` beside an inline literal in arithmetic
+remains unsupported.
 
 After literal slice stores are expanded,
 ``isolate_self_aliased_array_assignments`` binds the right-hand side of a
@@ -402,7 +428,12 @@ resolvable identifier or a direct lattice DF slice. The gate also rejects
 residual value-position local-array slices, literals in lattice stores, and
 literals outside supported
 one-dimensional elementwise declarations or assignments, with the same
-syntax exemptions. The latter checks live symbols and types.
+syntax exemptions. It also rejects rank-2 local declarations and values,
+2-D literals, runtime ``transpose``, non-legacy ``matmul``, and two-index
+local selections. Only scalar two-index reads of global matrices remain;
+the sole rank-2 value exemption is the matrix argument of a global-matrix
+call with a named vector. Local stores must select one scalar with one
+index. The latter gate checks live symbols and types.
 Violations raise ``GeLBInternalInvariantError`` by default;
 ``strict_invariants=False`` reports internal warnings. The C-family
 ``BackendContext`` is built afterwards from this prepared AST, so its
