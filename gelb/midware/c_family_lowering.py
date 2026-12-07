@@ -9,6 +9,7 @@ from gelb.frontend.ASTInvariantValidator import (
     c_value_edges, c_global_matrices, c_literal_context, c_cross_index_self_assign,
 )
 from gelb.midware.BlockMutationHelper import declare_temp, fresh_name
+from gelb.midware.c_family_rank2 import flatten_rank2_locals
 from gelb.midware.ast_eval import collect_lattice_info
 from gelb.utils.exceptions import GeLBExTypeError, GeLBInternalInvariantError
 
@@ -280,6 +281,7 @@ def lower_array_destructuring(ast):
 def prepare_c_family_ast(ast, *, capture_ast=None, strict_invariants=True):
     """Copy Stage 2, prepare array expressions, and check the C-family boundary."""
     c_ast = copy.deepcopy(ast)
+    flatten_rank2_locals(c_ast)
     lower_array_destructuring(c_ast)
     desugar_local_array_slices(c_ast)
     lift_matmul_args(c_ast)

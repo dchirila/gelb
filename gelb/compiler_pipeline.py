@@ -146,6 +146,7 @@ PIPELINE_PASS_SPECS: tuple[PipelinePassSpec, ...] = (
 )
 
 STAGE25_PASS_SPECS: tuple[PipelinePassSpec, ...] = (
+    PipelinePassSpec("flatten_rank2_locals", "2.5", "Flatten rank-2 locals and stores", _CODEGEN),
     PipelinePassSpec("lower_array_destructuring", "2.5", "Lower 1-D array destructuring", _CODEGEN),
     PipelinePassSpec("desugar_local_array_slices", "2.5", "Desugar local array reads", _CODEGEN),
     PipelinePassSpec("lift_matmul_args", "2.5", "Bind matrix-vector arguments", _CODEGEN),

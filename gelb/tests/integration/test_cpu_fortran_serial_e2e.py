@@ -406,3 +406,44 @@ class TestCPUSerialE2E:
     def test_clock_seeded_draws_are_in_range(self):
         draws = _compile_and_run(_RANDOM_DRAWS, 1)['v']
         assert np.all((0 <= draws) & (draws < 1))
+
+
+@requires_compiler
+def test_rectangular_random_consumes_row_major_draws_before_next_scalar():
+    from gelb.tests.integration.test_midware import _matrix_program
+
+    body = ('array[real,{2,3}] m=random(); real after=random(); '
+            'o0=m[0,1]; o1=m[1,0]; o2=m[1,2]; o3=after;')
+    control = ('real a=random(); real b=random(); real c=random(); '
+               'real d=random(); real e=random(); real fdraw=random(); real after=random(); '
+               'o0=b; o1=d; o2=fdraw; o3=after;')
+    actual = _compile_and_run(_matrix_program(body), 1, random_seed=7)
+    expected = _compile_and_run(_matrix_program(control), 1, random_seed=7)
+    for key in actual:
+        assert actual[key].tobytes() == expected[key].tobytes(), key
+
+
+@requires_compiler
+def test_initializer_matrix_draws_match_scalar_draw_order():
+    """A matrix draw in the initializer declares both loop indices."""
+    source = '''simulation_description("initializer matrix draws");
+    lattices { lattice f(1, 7, real, 16, true); }
+    initializer I { INITIALIZE }
+    dynamic D { f.out[x|:] = f.in[x|:]; }
+    gauge G -> (real a, real b, real c, real after) {
+      a=f.in[x|0]; b=f.in[x|1]; c=f.in[x|5]; after=f.in[x|6];
+    }
+    node_classes { node_class B(I,D,G); }
+    geometry { nodes[:]=B; }
+    '''
+    matrix = ('array[real,{2,3}] m=random(); real next=random(); '
+              'f.out[x|:]={m[0,0],m[0,1],m[0,2],m[1,0],m[1,1],m[1,2],next};')
+    scalars = ('real a=random(); real b=random(); real c=random(); '
+               'real d=random(); real e=random(); real fdraw=random(); real next=random(); '
+               'f.out[x|:]={a,b,c,d,e,fdraw,next};')
+    actual = _compile_and_run(source.replace('INITIALIZE', matrix), 1, random_seed=7)
+    expected = _compile_and_run(source.replace('INITIALIZE', scalars), 1, random_seed=7)
+    for key in actual:
+        assert actual[key].tobytes() == expected[key].tobytes(), key
+        assert np.all((actual[key] >= 0.) & (actual[key] < 1.))
+    assert np.all(actual['a'] != actual['b'])

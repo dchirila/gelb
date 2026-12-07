@@ -684,3 +684,140 @@ def test_multidimensional_declarations_report_rank_limit(rank):
         compile_source(source, PipelineProfile.CODEGEN)
     line, column = error.value._source_location()
     assert source.splitlines()[line - 1][column:].startswith(f'array[real, {shape}]')
+
+
+def _matrix_program(body):
+    return f'''simulation_description("Matrix locals and stores");
+    global_constants {{
+      const array[real, {{2, 2}}] H = {{{{1., 2.}}, {{3., 4.}}}};
+      const array[int, {{2, 2}}] HI = {{{{1, 2}}, {{3, 4}}}};
+      const array[int, 2] VI = {{2, 3}};
+      const array[int, 3] EX3 = {{0, 1, -1}};
+      const array[int, 3] EY3 = {{0, 0, 0}};
+    }}
+    lattices {{ lattice f(2, 3, real, {{64, 8}}, {{true, true}}); }}
+    initializer I {{ f.out[x,y|:] = {{1., 2., 3.}} + real(x)*0.125 + real(y)*0.5; }}
+    dynamic D {{ f.out[x,y|:] = f.in[x,y|:]; }}
+    gauge G -> (real o0, real o1, real o2, real o3) {{
+      real v = f.in[x,y|0]; real w = v + 1.;
+      {body}
+    }}
+    function Flip(array[real, {{2, 2}}] a) -> (array[real, {{2, 2}}] r) {{ r = transpose(a); }}
+    function Row(array[real, {{2, 2}}] a) -> (array[real, 2] r) {{ r = a[:, 0]; }}
+    node_classes {{ node_class B(I,D,G); }}
+    geometry {{ nodes[:,:] = B; }}
+    '''
+
+
+_MATRIX_LOCAL = 'array[real, {2, 2}] m = {{v, 2.}, {3., w}}; '
+_MATRIX_READ = 'o0=m[0,0]; o1=m[0,1]; o2=m[1,0]; o3=m[1,1];'
+_MATRIX_CASES = [
+    ('broadcast', 'array[real, {2,2}] m; m=v; ' + _MATRIX_READ, lambda v: [v,v,v,v]),
+    ('local-copy', _MATRIX_LOCAL + 'array[real, {2,2}] n=m; m=n; ' + _MATRIX_READ,
+     lambda v: [v,2.,3.,v+1]),
+    ('global-int-promotion', 'array[real, {2,2}] m=HI; m=m+v; ' + _MATRIX_READ,
+     lambda v: [v+1,v+2,v+3,v+4]),
+    ('int-literal-promotion', 'array[real, {2,2}] m={{1,2},{3,4}}; m=m+v; ' + _MATRIX_READ,
+     lambda v: [v+1,v+2,v+3,v+4]),
+    ('self-reduction', _MATRIX_LOCAL + 'm=m+sum(m); ' + _MATRIX_READ,
+     lambda v: [3*v+6,2*v+8,2*v+9,3*v+7]),
+    ('bool', _MATRIX_LOCAL + 'array[bool, {2,2}] b=bool(m>2.); b=b && true; '
+     'o0=real(b[0,0]); o1=real(b[0,1]); o2=real(b[1,0]); o3=real(b[1,1]);',
+     lambda v: [v>2,False,True,v+1>2]),
+    ('row-column-reads', _MATRIX_LOCAL + 'array[real,2] a=m[0,:]; array[real,2] b=m[:,1]; '
+     'o0=a[0]; o1=a[1]; o2=b[0]; o3=b[1];', lambda v: [v,2,2,v+1]),
+    ('global-slices', 'array[real,2] a=H[:,1]; array[real,{2,2}] b=H[0:1,0:1]; '
+     'o0=a[0]; o1=a[1]; o2=b[1,0]; o3=b[1,1];', lambda v: [2,4,3,4]),
+    ('element-store', _MATRIX_LOCAL + 'm[1,0]=v+2.; ' + _MATRIX_READ, lambda v: [v,2,v+2,v+1]),
+    ('row-overlap', _MATRIX_LOCAL + 'm[0,:]=m[:,0]; ' + _MATRIX_READ, lambda v: [v,3,3,v+1]),
+    ('column-overlap', _MATRIX_LOCAL + 'm[:,1]=m[1,:]; ' + _MATRIX_READ, lambda v: [v,3,3,v+1]),
+    ('submatrix-store', 'array[real,{2,3}] m={{v,2.,3.},{4.,5.,w}}; '
+     'm[0:1,1:2]=m[0:1,0:1]; o0=m[0,1]; o1=m[0,2]; o2=m[1,1]; o3=m[1,2];',
+     lambda v: [v,2,4,5]),
+    ('vector-overlap', 'array[real,3] a={v,2.,w}; a[1:2]=a[0:1]; '
+     'o0=a[0]; o1=a[1]; o2=a[2]; o3=sum(a);', lambda v: [v,v,2,2*v+2]),
+    ('vector-literal-store', 'array[real,3] a={v,2.,w}; a[0:1]={a[2],2.}; '
+     'a[2]=v; o0=a[0]; o1=a[1]; o2=a[2]; o3=sum(a);', lambda v: [v+1,2,v,2*v+3]),
+    ('transpose-self', _MATRIX_LOCAL + 'm=transpose(m); ' + _MATRIX_READ, lambda v: [v,3,2,v+1]),
+    ('transpose-global', 'array[real,{2,2}] m=transpose(H); ' + _MATRIX_READ, lambda v: [1,3,2,4]),
+    ('local-matmul-global-vector', _MATRIX_LOCAL + 'array[real,2] a=matmul(m,VI); '
+     'o0=a[0]; o1=a[1]; o2=sum(m); o3=sum(m+1.);', lambda v: [2*v+6,3*v+9,2*v+6,2*v+10]),
+    ('matmul-self', _MATRIX_LOCAL + 'm=matmul(m,m); ' + _MATRIX_READ,
+     lambda v: [v*v+6,4*v+2,6*v+3,(v+1)*(v+1)+6]),
+    ('nested-matrix', _MATRIX_LOCAL + 'm=transpose(matmul(m,H)); ' + _MATRIX_READ,
+     lambda v: [v+6,3*v+6,2*v+8,4*v+10]),
+    ('function-matrix', _MATRIX_LOCAL + 'm=Flip(m); ' + _MATRIX_READ, lambda v: [v,3,2,v+1]),
+    ('function-row', _MATRIX_LOCAL + 'm[0,:]=Row(m); ' + _MATRIX_READ, lambda v: [v,3,3,v+1]),
+]
+
+
+@pytest.mark.parametrize('backend,layout', _SLICE_CONFIGS)
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+@pytest.mark.parametrize('case,body,expected', _MATRIX_CASES, ids=[c[0] for c in _MATRIX_CASES])
+def test_matrix_local_values(tmp_path, backend, layout, strict, case, body, expected):
+    """Matrix expressions and simultaneous stores preserve every selected value."""
+    from gelb.backends.highway.common import _detect_avx512_available
+    from gelb.tests.integration.test_real_width_contract import _run
+
+    if layout == 'cbt' and not _detect_avx512_available():
+        pytest.skip('the cbt layout needs AVX-512')
+    with _run(tmp_path, _matrix_program(body), backend, threads=1, strict_cuda=False,
+              extra=f'--storage-layout {layout}' if layout else '',
+              run_args=('--strict-fp',) if strict else ()) as nc:
+        nc.set_auto_mask(False)
+        v = 1. + np.arange(64)[None,:]*0.125 + np.arange(8)[:,None]*0.5
+        for i, value in enumerate(expected(v)):
+            actual = np.asarray(nc.variables[f'o{i}'][:])
+            target = np.broadcast_to(np.asarray(value, dtype=np.float64), actual.shape)
+            assert actual.tobytes() == target.tobytes(), (case, i)
+
+
+@pytest.mark.parametrize('backend,layout', _SLICE_CONFIGS)
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+@pytest.mark.parametrize('row_store', [False, True], ids=['whole', 'row'])
+def test_upstream_into_local_assignment(tmp_path, backend, layout, strict, row_store):
+    from gelb.backends.highway.common import _detect_avx512_available
+    from gelb.tests.integration.test_real_width_contract import _run
+
+    if layout == 'cbt' and not _detect_avx512_available():
+        pytest.skip('the cbt layout needs AVX-512')
+    prefix = 'array[real,{2,3}] m=0.; m[0,:]' if row_store else 'array[real,3] r; r'
+    values = ['m[0,0]', 'm[0,1]', 'm[0,2]'] if row_store else ['r[0]', 'r[1]', 'r[2]']
+    body = prefix + '=upstream_dfs(f,x,y,{EX3,EY3}); '
+    body += ' '.join(f'o{i}={value};' for i,value in enumerate(values)) + ' o3=v;'
+    with _run(tmp_path, _matrix_program(body), backend, threads=1, strict_cuda=False,
+              extra=f'--storage-layout {layout}' if layout else '',
+              run_args=('--strict-fp',) if strict else ()) as nc:
+        nc.set_auto_mask(False)
+        v = 1. + np.arange(64)[None,:]*0.125 + np.arange(8)[:,None]*0.5
+        expected = [v, np.roll(v,1,axis=1)+1, np.roll(v,-1,axis=1)+2, v]
+        for i,value in enumerate(expected):
+            actual = np.asarray(nc.variables[f'o{i}'][:])
+            assert actual.tobytes() == np.broadcast_to(value,actual.shape).tobytes()
+
+
+@pytest.mark.parametrize('backend,layout', _SLICE_CONFIGS)
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+@pytest.mark.parametrize('right', ['vector', 'matrix'])
+def test_local_matmul_uses_promoted_product_type(tmp_path, backend, layout, strict, right):
+    """Fractions survive products of an integer matrix and real operands."""
+    body = 'int k=int(v); array[int,{2,2}] mi=HI*k; '
+    if right == 'vector':
+        body += ('array[real,2] r=matmul(mi,{v,0.5}); '
+                 'o0=r[0]; o1=r[1]; o2=v; o3=0.5;')
+        expected = lambda v: [np.trunc(v)*(v+1.), np.trunc(v)*(3.*v+2.), v, .5]
+    else:
+        body += ('array[real,{2,2}] m=matmul(mi,{{v,0.5},{0.5,w}}); '
+                 + _MATRIX_READ)
+        expected = lambda v: [np.trunc(v)*(v+1.), np.trunc(v)*(.5+2.*(v+1.)),
+                              np.trunc(v)*(3.*v+2.), np.trunc(v)*(1.5+4.*(v+1.))]
+    test_matrix_local_values(tmp_path, backend, layout, strict, right, body, expected)
+
+
+@pytest.mark.parametrize('backend,layout', _SLICE_CONFIGS)
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+def test_global_matrix_times_local_matrix(tmp_path, backend, layout, strict):
+    """A matrix RHS must not use the constant-matrix vector fast path."""
+    body = _MATRIX_LOCAL + 'm=matmul(H,m); ' + _MATRIX_READ
+    expected = lambda v: [v+6., 2.*v+4., 3.*v+12., 4.*v+10.]
+    test_matrix_local_values(tmp_path, backend, layout, strict, 'global-local', body, expected)

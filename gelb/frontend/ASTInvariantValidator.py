@@ -162,7 +162,8 @@ def c_literal_context(stmt, matrices):
             if forbidden:
                 invalid = invalid or node
         if not reduction:
-            if isinstance(node, A.RectSelOfArrayElems_N) and len(node.element_ranges) != 1:
+            if (isinstance(node, A.RectSelOfArrayElems_N) and len(node.element_ranges) != 1
+                    and node.array_name.name not in matrices):
                 invalid = invalid or node
             if isinstance(node, A.IntrinsicFunctionCall_N):
                 unsupported = node.function_name in ('upstream_dfs', 'transpose', 'inverse')
@@ -187,6 +188,40 @@ def c_literal_context(stmt, matrices):
         if not allowed or dtype is None or len(dtype.dims) != 1:
             invalid = invalid or literal
     return literal, invalid
+
+
+def _c_scalar_selection(node):
+    return (node.canonical_type is not None and node.canonical_type.is_scalar
+            and all(isinstance(rng.low, A.IntLiteral_N)
+                    and isinstance(rng.high, A.IntLiteral_N)
+                    and rng.low.value == rng.high.value for rng in node.element_ranges))
+
+
+def _check_c_flat_values(block, matrices):
+    """The only rank-2 value left is the matrix of a constant-matrix/vector call."""
+    nodes = list(c_value_nodes(block.stmts))
+    legacy_matrices = set()
+    for node in nodes:
+        if isinstance(node, A.IntrinsicFunctionCall_N):
+            if node.function_name == 'transpose':
+                raise GeLBInternalInvariantError('C-family residual transpose')
+            if node.function_name == 'matmul':
+                left, right = node.arguments
+                if not (isinstance(left, A.Identifier_N) and left.name in matrices
+                        and right.canonical_type is not None and right.canonical_type.rank == 1):
+                    raise GeLBInternalInvariantError('C-family residual non-legacy matmul')
+                if not isinstance(right, A.Identifier_N):
+                    raise GeLBInternalInvariantError('C-family matmul vector must name a declared array')
+                legacy_matrices.add(id(left))
+    for node in nodes:
+        if isinstance(node, A.Array2DLiteral_N):
+            raise GeLBInternalInvariantError('C-family residual Array2DLiteral_N')
+        if (isinstance(node, A.Expr_N) and node.canonical_type is not None
+                and node.canonical_type.rank == 2 and id(node) not in legacy_matrices):
+            raise GeLBInternalInvariantError('C-family residual rank-2 expression')
+        if isinstance(node, A.RectSelOfArrayElems_N) and len(node.element_ranges) == 2:
+            if node.array_name.name not in matrices or not _c_scalar_selection(node):
+                raise GeLBInternalInvariantError('C-family residual two-index array selection')
 
 
 class ASTInvariantValidator:
@@ -248,6 +283,17 @@ class ASTInvariantValidator:
         matrices = c_global_matrices(ast)
         for group in (ast.initializers, ast.dynamics, ast.gauges):
             for block in group or ():
+                for stmt in block.stmts or ():
+                    if (isinstance(stmt, A.VariableDeclarationStmt_N)
+                            and stmt.data_type.canonical_type.rank == 2):
+                        raise GeLBInternalInvariantError('C-family residual rank-2 declaration')
+                    if isinstance(stmt, A.ArraySelectionAssignmentStmt_N):
+                        lhs = stmt.lhs
+                        if (not isinstance(lhs, A.RectSelOfArrayElems_N)
+                                or len(lhs.element_ranges) != 1 or not _c_scalar_selection(lhs)
+                                or lhs.array_name.name in matrices):
+                            raise GeLBInternalInvariantError('C-family residual multi-element array store')
+                _check_c_flat_values(block, matrices)
                 for stmt in block.stmts or ():
                     if isinstance(stmt, A.DestructuringAssignmentStmt_N):
                         raise GeLBInternalInvariantError('C-family residual DestructuringAssignmentStmt_N')

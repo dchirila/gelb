@@ -1767,3 +1767,19 @@ def test_single_real_output_imports_ieee(dtype):
     source = _program_with_real_gauge().replace('(real val)', f'({dtype} val)').replace(
         'val = f.in[x | 0];', f'val = {dtype}(f.in[x | 0]);')
     assert 'use ieee_arithmetic' in [line.strip() for line in _generate(source).splitlines()]
+
+
+@pytest.mark.parametrize('shape,inner', [('4', False), ('{2,3}', True)])
+@requires_compiler
+def test_random_matrix_loop_is_row_major_and_only_emitted_when_needed(tmp_path, shape, inner):
+    import subprocess
+    from gelb.tests.integration._toolchain import NC_FFLAGS
+
+    source = minimal_gelb_program_1d(dynamic_content=f'array[real,{shape}] m=random();')
+    code = _generate(source)
+    assert ('integer :: gelb_df2' in code) == inner
+    if inner:
+        assert re.search(r'do gelb_df = 0, 1\s+do gelb_df2 = 0, 2\s+\w+\(gelb_df, gelb_df2\) = gelb_random\(\)', code)
+    path = tmp_path / 'matrix.f90'
+    path.write_text(code)
+    subprocess.run(['gfortran', *NC_FFLAGS.split(), '-fsyntax-only', str(path)], cwd=tmp_path, check=True)

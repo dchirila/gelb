@@ -228,6 +228,12 @@ class FortranCodeGenerator(FortranIdentifierScope):
         self._stencils = backend_context.stencils
 
         self._uses_random = backend_context.program_facts.active_uses_random
+        self._uses_2d_random_broadcast = self._uses_random and any(
+            len(self._draw_broadcast_shape(stmt) or ()) == 2
+            for group in (ast.initializers, ast.dynamics, ast.gauges)
+            for block in group or () for stmt in block.stmts or ()
+            if isinstance(stmt, VariableDeclarationStmt_N)
+        )
         self._uses_real_minmax = backend_context.program_facts.active_uses_real_minmax
         self._use_nc_mask = False
         self._nc_ids = None
@@ -940,6 +946,8 @@ class FortranCodeGenerator(FortranIdentifierScope):
         self._emit('integer :: gelb_write_count')
         if self._uses_random:
             self._emit('integer :: gelb_df   ! per-element random() draws')
+        if self._uses_2d_random_broadcast:
+            self._emit('integer :: gelb_df2   ! inner index for 2-D random() draws')
         self._emit('')
         self._emit_mlups_declarations()
 
@@ -1214,9 +1222,8 @@ class FortranCodeGenerator(FortranIdentifierScope):
             self._emit_statement(stmt, context)
 
     @staticmethod
-    def _draw_broadcast_count(stmt):
-        """The element count when ``stmt`` declares a one-dimensional
-        array initialised by a broadcast ``random()``, else None."""
+    def _draw_broadcast_shape(stmt):
+        """The array shape of a declaration broadcasting ``random()``, else None."""
         init = stmt.initial_value
         while isinstance(init, TypePromotionNode_N):
             init = init.expr
@@ -1230,10 +1237,11 @@ class FortranCodeGenerator(FortranIdentifierScope):
             return None
         shape = stmt.data_type.shape
         if isinstance(shape, IntLiteral_N):
-            return shape.value
-        if isinstance(shape, List_N) and len(shape.elements) == 1 \
-                and isinstance(shape.elements[0], IntLiteral_N):
-            return shape.elements[0].value
+            return (shape.value,)
+        shape = getattr(shape, 'value', shape)
+        if (isinstance(shape, List_N) and len(shape.elements) in (1, 2)
+                and all(isinstance(extent, IntLiteral_N) for extent in shape.elements)):
+            return tuple(extent.value for extent in shape.elements)
         return None
 
     def _emit_statement(self, stmt, context):
@@ -1251,15 +1259,20 @@ class FortranCodeGenerator(FortranIdentifierScope):
             # Declaration is at program level; emit initial value if present
             if stmt.initial_value is not None:
                 fvname = self._vname(stmt.name.name)
-                count = self._draw_broadcast_count(stmt)
-                if count is not None:
+                shape = self._draw_broadcast_shape(stmt)
+                if shape is not None:
                     # ``array[real, q] t = random();`` (the draw-sequencing
                     # pass): once per element, in index order (user
                     # manual, Numerical semantics: Random numbers); an
                     # array-section assignment would draw once and
                     # broadcast it.
-                    self._emit(f'do gelb_df = 0, {count - 1}')
-                    self._emit(f'  {fvname}(gelb_df) = gelb_random()')
+                    self._emit(f'do gelb_df = 0, {shape[0] - 1}')
+                    if len(shape) == 2:
+                        self._emit(f'  do gelb_df2 = 0, {shape[1] - 1}')
+                        self._emit(f'    {fvname}(gelb_df, gelb_df2) = gelb_random()')
+                        self._emit('  end do')
+                    else:
+                        self._emit(f'  {fvname}(gelb_df) = gelb_random()')
                     self._emit('end do')
                     self._uses_random = True
                 else:
