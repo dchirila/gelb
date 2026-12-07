@@ -249,8 +249,9 @@ the result on the left:
 
 - ``random()`` draws and user-function calls.
 - ``dot_prod`` arguments that are expressions rather than names.
-- On Highway and CUDA, non-identifier ``matmul`` vector arguments and
-  1-D ``sum`` arguments that are neither names nor direct lattice slices.
+- On Highway and CUDA, non-identifier ``transpose`` arguments, either
+  non-identifier ``matmul`` argument, and 1-D or 2-D ``sum`` arguments that
+  are neither names nor direct lattice slices.
 
 Guard the divisor itself with ``10 / max(t, 1)`` when it might be
 evaluated ahead of the operator. Array ``&&`` and ``||`` evaluate both
@@ -546,8 +547,9 @@ Random numbers
 ``random()`` returns a ``real`` in [0, 1); each call draws the next
 number of the stream.  In a slice or array expression it draws once
 per element, in element index order, as NumPy's ``rng.random(9)`` or a
-C loop would; to use one draw for a whole slice, draw into a scalar
-first (``real r = random(); f.out[x | :] = W * r;``).  Several calls in
+C loop would. A two-dimensional array draws row by row, from left to right
+within each row, on every backend. To use one draw for a whole slice, draw
+into a scalar first (``real r = random(); f.out[x | :] = W * r;``).  Several calls in
 one expression draw left to right, and a call in an array expression
 draws all its elements before the next call: ``random() - random()``
 over nine elements draws nine numbers and then nine more.  The compiler
@@ -713,6 +715,8 @@ is promised before it is implemented and tested on every backend:
 - A user function called in a ``global_constants`` initializer; the
   call is rejected with a diagnostic that says so.  A global constant
   is an expression of literals, constants and intrinsics.
+- Arrays of rank three or higher, including declarations, function parameters
+  and outputs, and array literals, are rejected with a diagnostic.
 - An array-valued gauge output (``-> (array[real, 2] u)``), rejected
   with a diagnostic that says so; a gauge writes one scalar field per
   declared output.
