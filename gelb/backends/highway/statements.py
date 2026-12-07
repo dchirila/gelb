@@ -748,6 +748,13 @@ class StatementEmitMixin:
             self._emit_lattice_slice_assignment(stmt, lhs, context)
         elif isinstance(lhs, Identifier_N):
             self._emit_identifier_assignment(stmt, lhs, context)
+        elif isinstance(lhs, RectSelOfArrayElems_N) and len(lhs.element_ranges) == 1:
+            # One element of a local array (Stage 2.5 leaves no other store).
+            name = lhs.array_name.name
+            carrier = (self._simd_env.carrier(name) if self._simd_mode == 'vec8d' else None)
+            index = self._emit_expression(self._range_scalar(lhs.element_ranges[0]), None)
+            rhs = self._emit_typed_expr(stmt.rhs)
+            self._emit(f'{_uname(name)}[{index}] = {self._stored(carrier, rhs)};')
         else:
             raise NotImplementedError(
                 f"cpu_highway: unsupported LHS in assignment: "

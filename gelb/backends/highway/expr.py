@@ -455,6 +455,10 @@ class ExpressionEmitMixin:
                 if hasattr(expr.array_name, 'name') \
                 else str(expr.array_name)
             ranges = expr.element_ranges
+            if len(ranges) == 2 and self._local_array_type(arr_name) is None:
+                # One element of a global constant matrix, at constant indices.
+                r, c = (self._emit_expression(self._range_scalar(rng), None) for rng in ranges)
+                return self._value(expr, f'{_uname(arr_name)}[{r}][{c}]', 'scalar')
             if len(ranges) != 1:
                 raise NotImplementedError(
                     f"cpu_highway: only 1-D array element selection "

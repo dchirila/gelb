@@ -29,6 +29,7 @@ import pytest
 
 from gelb.tests.integration._toolchain import (
     HAS_NETCDF_C,
+    requires_compiler,
     requires_cpp_highway_compiler,
     requires_gpu_cuda_cpp_compiler,
 )
@@ -2189,3 +2190,35 @@ def test_constant_array_casts_preserve_values_and_widths(tmp_path, backend, layo
         field = data[name][-1]
         target = np.broadcast_to(np.asarray(value, dtype=field.dtype), field.shape)
         assert field.tobytes() == target.tobytes(), name
+
+
+@pytest.mark.parametrize('backend,layout', [
+    pytest.param('cpu_fortran_serial', None, marks=requires_compiler, id='fortran'),
+    *(pytest.param('cpu_highway', layout, marks=requires_cpp_highway_compiler, id=layout)
+      for layout in ('soa', 'aos', 'cbt')),
+    pytest.param('gpu_cuda_cpp', None, marks=requires_gpu_cuda_cpp_compiler, id='cuda'),
+])
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+@pytest.mark.parametrize('dtype', ['real32', 'int8', 'int32'])
+def test_matrix_local_element_widths(tmp_path, backend, layout, strict, dtype):
+    from gelb.backends.highway.common import _detect_avx512_available
+    from gelb.tests.integration.test_midware import _matrix_program
+
+    if layout == 'cbt' and not _detect_avx512_available():
+        pytest.skip('the cbt layout needs AVX-512')
+    body = (f'array[{dtype},{{2,2}}] m={dtype}(HI); m=m+{dtype}(v); '
+            f'array[{dtype},{{2,2}}] a=transpose(m); m=matmul(m,a); '
+            'o0=real(m[0,0]); o1=real(m[0,1]); o2=real(m[1,0]); o3=real(m[1,1]);')
+    # Keep narrow integer arithmetic within its range; no overflow oracle.
+    source = _matrix_program(body).replace('real v = f.in[x,y|0];', 'real v = f.in[x,y|0]*0.0625;')
+    with _run(tmp_path, source, backend, threads=1, strict_cuda=False,
+              extra=f'--storage-layout {layout}' if layout else '',
+              run_args=('--strict-fp',) if strict else ()) as nc:
+        nc.set_auto_mask(False)
+        v = (1.+np.arange(64)[None,:]*.125+np.arange(8)[:,None]*.5)*.0625
+        v = v.astype(np.float32 if dtype == 'real32' else np.int64)
+        a,b,c,d = [v+i for i in (1,2,3,4)]
+        expected = [a*a+b*b, a*c+b*d, c*a+d*b, c*c+d*d]
+        for i,value in enumerate(expected):
+            actual = np.asarray(nc.variables[f'o{i}'][:])
+            assert actual.tobytes() == np.broadcast_to(value.astype(np.float64),actual.shape).tobytes()

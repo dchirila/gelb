@@ -304,3 +304,39 @@ def test_trt_poiseuille_steady_velocity(tmp_path, backend):
     assert np.linalg.norm(ux - expected) / np.linalg.norm(expected) < 1e-3
     midpoint = ux - 0.5 * g / rho
     assert np.linalg.norm(midpoint - expected) / np.linalg.norm(expected) < 1e-9
+
+
+from gelb.tests.integration.test_simd_vector_body import CONFIGS as _MATRIX_DRAW_CONFIGS
+
+
+@pytest.mark.parametrize('config', _MATRIX_DRAW_CONFIGS)
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+@pytest.mark.parametrize('form', ['declaration', 'expression', 'slice'])
+def test_matrix_random_draws_match_scalar_order(tmp_path, config, strict, form):
+    """Matrix draws consume one value per element, row by row, before the next draw."""
+    from gelb.tests.integration.test_midware import _matrix_program
+    from gelb.tests.integration.test_real_width_contract import _run
+    bodies = {
+        'declaration': 'array[real,{2,2}] m=random();',
+        'expression': 'array[real,{2,2}] m; m=H+random();',
+        'slice': 'array[real,{2,3}] m=0.; m[0:1,0:1]=random();',
+    }
+    matrix = bodies[form] + 'o0=m[0,0]; o1=m[0,1]; o2=m[1,0]; o3=m[1,1];'
+    control = 'real a=random(); real b=random(); real c=random(); real d=random(); '
+    control += ('o0=1.+a; o1=2.+b; o2=3.+c; o3=4.+d;' if form == 'expression' else
+                'o0=a; o1=b; o2=c; o3=d;')
+    backend = {'fortran':'cpu_fortran_serial', 'cuda':'gpu_cuda_cpp'}.get(config, 'cpu_highway')
+    extra = f'--storage-layout {config}' if config in ('soa','aos','cbt') else ''
+    runs = []
+    for name, body in [('matrix', matrix), ('scalars', control)]:
+        with _run(tmp_path/name, _matrix_program(body), backend, threads=1, strict_cuda=False,
+                  extra=extra, run_args=('-s','7',* (('--strict-fp',) if strict else ()))) as nc:
+            nc.set_auto_mask(False)
+            runs.append([np.asarray(nc.variables[f'o{i}'][:]) for i in range(4)])
+    for i, (actual, expected) in enumerate(zip(*runs)):
+        assert actual.tobytes() == expected.tobytes(), i
+        draw = actual - (i+1 if form == 'expression' else 0)
+        assert np.all((draw >= 0) & (draw < 1))
+    for i in range(4):
+        for j in range(i):
+            assert np.all(runs[0][i] != runs[0][j])

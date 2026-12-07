@@ -570,3 +570,63 @@ def test_right_operand_of_and_or_beside_a_per_cell_operand(tmp_path, monkeypatch
         np.testing.assert_array_equal(after_one_step, later(1.0 + np.arange(67)).astype(float))
     assert_block_path(cpp, config, 'Gauge', 'G', vector=vector,
                       names=('hn::And',) if vector else ())
+
+
+@pytest.mark.parametrize('config', CONFIGS)
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+def test_matrix_operations_stay_in_vector_body(tmp_path, monkeypatch, config, strict):
+    from gelb.tests.integration.test_midware import _matrix_program
+
+    source = _matrix_program('''array[real,{2,2}] m=HI;
+        m=m+v; m[0,:]=m[:,0]; m=transpose(m);
+        array[real,2] r=matmul(m,VI);
+        o0=r[0]; o1=r[1]; o2=sum(m); o3=H[1,1]+v;''')
+    fields, cpp = run_literal_source(tmp_path, config, source, monkeypatch, strict=strict)
+    assert_literal_vector_block(cpp, config, kind='Gauge', name='G')
+    v = 1.+np.arange(64)[None,:]*.125+np.arange(8)[:,None]*.5
+    for i, value in enumerate([5*v+11,5*v+18,4*v+11,v+4]):
+        target = np.broadcast_to(value, fields[f'o{i}'].shape)
+        assert fields[f'o{i}'].tobytes() == target.tobytes()
+
+
+@pytest.mark.parametrize('config', CONFIGS[1:])
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+def test_inexact_matrix_sum_agrees_across_c_family_layouts(tmp_path, monkeypatch, config, strict):
+    from gelb.tests.integration.test_midware import _matrix_program
+
+    source = _matrix_program('''array[real,{2,2}] m={{v*1.0e16,-v*1.0e16},{1.,1.}};
+        o0=sum(m); o1=sum(m+0.); o2=m[0,0]; o3=m[1,0];''')
+    fields, cpp = run_literal_source(tmp_path, config, source, monkeypatch, strict=strict)
+    assert_literal_vector_block(cpp, config, kind='Gauge', name='G')
+    for name in ('o0','o1'):
+        assert fields[name].tobytes() == np.full(fields[name].shape, 2.).tobytes()
+
+
+@pytest.mark.parametrize('config', CONFIGS)
+@pytest.mark.parametrize('strict', [False, True], ids=['default', 'strict'])
+@pytest.mark.parametrize('target', ['vector', 'matrix', 'bool'])
+def test_element_store_converts_scalar_and_mask_values(tmp_path, monkeypatch, config, strict, target):
+    """Element stores broadcast constants and use scalar fallback for bool arrays."""
+    from gelb.tests.integration.test_midware import _matrix_program
+
+    bodies = {
+        'vector': ('array[real,2] a={v,w}; a[0]=42.; '
+                   'o0=a[0]; o1=a[1]; o2=v; o3=w;'),
+        'matrix': ('array[real,{2,2}] m={{v,2.},{3.,w}}; m[1,0]=42.; '
+                   'o0=m[1,0]; o1=m[1,1]; o2=m[0,0]; o3=m[0,1];'),
+        'bool': ('array[bool,2] a=true; a[0]=v>3.; '
+                 'o0=real(a[0]); o1=real(a[1]); o2=v; o3=w;'),
+    }
+    fields, cpp = run_literal_source(tmp_path, config, _matrix_program(bodies[target]),
+                                     monkeypatch, strict=strict)
+    if target == 'bool' and config in ('soa', 'cbt'):
+        assert_block_path(cpp, config, 'Gauge', 'G', vector=False)
+    else:
+        assert_literal_vector_block(cpp, config, kind='Gauge', name='G')
+    v = 1.+np.arange(64)[None,:]*.125+np.arange(8)[:,None]*.5
+    expected = {'vector': [42.,v+1.,v,v+1.], 'matrix': [42.,v+1.,v,2.],
+                'bool': [v>3.,1.,v,v+1.]}[target]
+    for i, value in enumerate(expected):
+        actual = fields[f'o{i}']
+        reference = np.broadcast_to(np.asarray(value, dtype=np.float64), actual.shape)
+        assert actual.tobytes() == reference.tobytes(), (target, i)

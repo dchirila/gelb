@@ -246,7 +246,16 @@ def test_array_store_lhs_and_scalar_reads_untouched(lhs):
         {lhs} = 2.0; array[real, 1] w1 = h.in[x | :];
         f.out[x | :] = w[1] + w1[:];''')
     before, after = prepared_unchanged(text)
-    assert str(before.dynamics[0]) == str(after.dynamics[0])
+    if lhs == 'w[1]':
+        assert str(before.dynamics[0]) == str(after.dynamics[0])
+    else:
+        block = after.dynamics[0]
+        temp = next(s for s in block.stmts if isinstance(s, A.VariableDeclarationStmt_N)
+                    and s.name.name == 'gelb_store_0')
+        assert temp.data_type.canonical_type.dims == (2,)
+        stores = [s for s in block.stmts if isinstance(s, A.ArraySelectionAssignmentStmt_N)]
+        assert [s.lhs.element_ranges[0].low.value for s in stores] == [0, 1]
+        assert all(s.rhs.array_name.name == 'gelb_store_0' for s in stores)
 
 
 @pytest.mark.parametrize('q,lo', [(3, 0), (3, 1), (9, 0)])
@@ -355,7 +364,6 @@ def test_scalar_reductions_singletons_globals_and_store_conversion():
 @pytest.mark.parametrize('body', [
     'array[real, 3] u = upstream_dfs(f, x, EX) + {1.0, 2.0, 3.0};',
     'array[real, 3] u; u = upstream_dfs(f, x, EX) + {1.0, 2.0, 3.0};',
-    'w[0:1] = w[1:];', 'w[0:1] = {w[2], 2.0};',
 ])
 def test_unsupported_inline_literals_are_located(body):
     from gelb.utils.exceptions import GeLBExTypeError
@@ -423,7 +431,15 @@ def test_multidimensional_syntax_rows_are_not_value_literals():
     before, after = prepared_unchanged(literal_source('''array[real, 3] w = f.in[x | :];
         array[real, {2, 2}] m = {{w[0], 1.0}, {2.0, w[1]}};
         f.out[x | :] = w;'''))
-    assert str(after.dynamics[0]) == str(before.dynamics[0])
+    original = next(s for s in before.dynamics[0].stmts if isinstance(s, A.VariableDeclarationStmt_N)
+                    and s.name.name == 'm')
+    flat = next(s for s in after.dynamics[0].stmts if isinstance(s, A.VariableDeclarationStmt_N)
+                and s.name.name == 'm')
+    assert original.data_type.canonical_type.dims == (2, 2)
+    assert isinstance(original.initial_value, A.Array2DLiteral_N)
+    assert flat.data_type.canonical_type.dims == (4,)
+    assert isinstance(flat.initial_value, A.Array1DLiteral_N)
+    assert len(flat.initial_value.value) == 4
 
 
 def test_preparation_walks_deep_expression_iteratively():

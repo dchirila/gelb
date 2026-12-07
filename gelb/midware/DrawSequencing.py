@@ -143,28 +143,28 @@ def _calls_in(stmts):
     return direct, callees
 
 
-def _element_count(data_type):
-    """The element count of a one-dimensional array type, else None."""
+def _element_shape(data_type):
+    """The shape of a one- or two-dimensional array type, else None."""
     if not isinstance(data_type, ArrayDataType_N):
         return None
     shape = data_type.shape
     if isinstance(shape, IntLiteral_N):
-        return shape.value
-    if isinstance(shape, List_N):
-        if len(shape.elements) == 1 and isinstance(shape.elements[0], IntLiteral_N):
-            return shape.elements[0].value
-        return None
+        return (shape.value,)
+    shape = getattr(shape, 'value', shape)
+    if (isinstance(shape, List_N) and len(shape.elements) in (1, 2)
+            and all(isinstance(extent, IntLiteral_N) for extent in shape.elements)):
+        return tuple(extent.value for extent in shape.elements)
     return None
 
 
-def _statement_lhs_count(stmt):
-    """The element count of the statement's array-typed target, if any:
+def _statement_lhs_shape(stmt):
+    """The shape of the statement's array-typed target, if any:
     a slice store, an array declaration or an array assignment."""
     lhs = getattr(stmt, 'lhs', None)
     if lhs is None and isinstance(stmt, VariableDeclarationStmt_N):
-        return _element_count(stmt.data_type)
+        return _element_shape(stmt.data_type)
     if lhs is not None:
-        return _element_count(getattr(lhs, 'inferred_type', None))
+        return _element_shape(getattr(lhs, 'inferred_type', None))
     return None
 
 
@@ -185,7 +185,7 @@ def _sequence_statement(stmt, counter, functions, drawing, block):
     """Replace the draws of ``stmt`` by temporaries; return the new
     declarations, in draw order."""
     walk = _Walk(stmt, counter, functions, drawing, block)
-    outer = _statement_lhs_count(stmt)
+    outer = _statement_lhs_shape(stmt)
     # The statement's own value expressions: everything but an index.
     for child_name in _value_children(stmt):
         child = getattr(stmt, child_name, None)
@@ -211,7 +211,7 @@ def _value_children(stmt):
 def _walk(node, enclosing, walk, top=False):
     """Return ``node`` with its draws replaced, declaring the
     temporaries into ``walk.decls`` in left-to-right order.
-    ``enclosing`` is the element count of the nearest enclosing
+    ``enclosing`` is the shape of the nearest enclosing
     array-typed expression, or None in a scalar context; ``top`` says
     the node is a statement's whole value expression."""
     if _is_draw(node):
@@ -238,10 +238,10 @@ def _walk(node, enclosing, walk, top=False):
         # replaces the broadcast (``arr = 0.5 * random()`` reads as
         # ``arr = 0.5 * _gelb_draw_k``).  A call temporary is a scalar
         # and keeps the broadcast.
-        count = _element_count(node.target_array_type)
+        shape = _element_shape(node.target_array_type)
         before = len(walk.decls)
-        rewritten = _walk(node.scalar_expr, count, walk)
-        per_element = any(_element_count(d.data_type) is not None
+        rewritten = _walk(node.scalar_expr, shape, walk)
+        per_element = any(_element_shape(d.data_type) is not None
                           for d in walk.decls[before:])
         if not per_element:
             node.scalar_expr = rewritten
@@ -252,7 +252,7 @@ def _walk(node, enclosing, walk, top=False):
         # An element of a constructor is a scalar expression.
         node.value = _walk(node.value, None, walk)
         return node
-    here = _element_count(getattr(node, 'inferred_type', None))
+    here = _element_shape(getattr(node, 'inferred_type', None))
     inner = here if here is not None else enclosing
     for child_name in node.get_children_names():
         child = getattr(node, child_name, None)
@@ -274,16 +274,22 @@ def _declare(walk, name, data_type, init):
     return ref
 
 
-def _draw_temporary(call, count, walk):
-    """A fresh temporary for one draw, scalar or ``count``-element."""
+def _draw_temporary(call, shape, walk):
+    """A fresh draw temporary with the enclosing array shape, or a scalar."""
     cr = call.code_range
     name = fresh_name(walk.block, DRAW_PREFIX, walk.counter)
     scalar = ArrayDataType_N(cr, 'real', List_N(cr))
-    if count is None:
+    if shape is None:
         data_type = scalar
         init = call
     else:
-        data_type = ArrayDataType_N(cr, 'real', IntLiteral_N(cr, count))
+        if len(shape) == 1:
+            extents = IntLiteral_N(cr, shape[0])
+        else:
+            values = List_N(cr)
+            values.elements = [IntLiteral_N(cr, n) for n in shape]
+            extents = Array1DLiteral_N(cr, values)
+        data_type = ArrayDataType_N(cr, 'real', extents)
         init = BroadcastNode_N(cr, call, data_type)
         init.inferred_type = data_type
     call.inferred_type = scalar
