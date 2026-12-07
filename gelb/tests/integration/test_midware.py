@@ -592,7 +592,7 @@ def test_singleton_slice_coercion_values(tmp_path, monkeypatch, backend, layout,
     ('declaration', 'array[real, {2, 9}] m; m = 3.0; array[real, 9] r = m[1, :] * 2.0; f.out[x,y|:] = r;'),
     ('narrow-cast', 'array[real, {2, 9}] m; m = 3.0; f.out[x,y|:] = real32(m[1, :]) * real32(2.0);'),
     ('sum', 'array[real, {2, 9}] m; m = 3.0; array[real, 9] q = W * real(x); f.out[x,y|:] = m[1, :] + q;'),
-    ('rank3', 'array[real, {2, 1, 9}] u3; u3[1, 0, :] = W; f.out[x,y|:] = u3[1, 0, :] * 2.0;'),
+    ('row-store', 'array[real, {2, 9}] u2; u2[1, :] = W; f.out[x,y|:] = u2[1, :] * 2.0;'),
     ('upstream', 'array[real, 9] r; r = upstream_dfs(f,x,y,{EX,EY}); f.out[x,y|:] = r;'),
     ('element-store', 'array[real, 9] r = f.in[x,y|:]; r[0] = 42.0; f.out[x,y|:] = r;'),
 ])
@@ -602,7 +602,7 @@ def test_fortran_store_and_multidimensional_slice_values(tmp_path, monkeypatch, 
     x = np.arange(8, dtype=float)[None, None, :]
     if case == 'sum':
         expected = 3.0 + w * x
-    elif case == 'rank3':
+    elif case == 'row-store':
         expected = 2.0 * w
     elif case == 'upstream':
         offsets = np.array([0, 1, 0, -1, 0, 1, -1, -1, 1])[:, None, None]
@@ -671,3 +671,16 @@ def test_short_lattice_stores_read_whole_locals(tmp_path, monkeypatch, backend, 
             assert actual.tobytes() == np.broadcast_to(value, actual.shape).tobytes()
         values.append({name: field.tobytes() for name, field in data.items()})
     assert values[0] == values[1]
+
+
+@pytest.mark.parametrize('rank', [3, 16])
+def test_multidimensional_declarations_report_rank_limit(rank):
+    from gelb.compiler_pipeline import PipelineProfile, compile_source
+    from gelb.utils.exceptions import GeLBExTypeError
+
+    shape = '{' + ','.join(['2'] * rank) + '}'
+    source = _slice_program(f'array[real, {shape}] m; f.out[x,y|:] = W;')
+    with pytest.raises(GeLBExTypeError, match=rf'Arrays have rank at most 2 \(got {rank} dimensions\)') as error:
+        compile_source(source, PipelineProfile.CODEGEN)
+    line, column = error.value._source_location()
+    assert source.splitlines()[line - 1][column:].startswith(f'array[real, {shape}]')

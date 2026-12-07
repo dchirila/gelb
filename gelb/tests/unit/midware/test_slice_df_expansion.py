@@ -1117,7 +1117,6 @@ def test_singleton_coercion_preserves_negative_zero_operand():
     ((2, 10), 'm[1, 1:9]', '{} * 2.0', 1, 1),
     ((2, 9), 'm[1, :]', '{} + q', 1, 0),
     ((2, 9), 'm[1, :]', 'real32({}) * real32(2.0)', 1, 0),
-    ((2, 1, 9), 'm[1, 0, :]', '{} * 2.0', 2, 0),
     ((2, 9), 'm[1, :]', 'array[real, 9] r = {} * 2.0; f.out[x,y|:] = r', 1, 0),
 ])
 def test_multidimensional_slice_arithmetic_selects_each_element(dims, source_slice, expression, axis, start):

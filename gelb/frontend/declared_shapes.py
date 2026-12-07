@@ -29,6 +29,12 @@ def resolve_declared_shapes(ast):
                                               "Use constants in global and function declarations.")
             size = evaluator._evaluate_size_expression(extent, ast)
             resolved.append(A.IntLiteral_N(extent.code_range, size))
+        if len(resolved) > 2:
+            raise GeLBExTypeError(
+                node,
+                f"Arrays have rank at most 2 (got {len(resolved)} dimensions)",
+                "Use 1-D or 2-D arrays (rank at most 2).",
+            )
         if len(resolved) == 1:
             node.shape = resolved[0]
         elif resolved:

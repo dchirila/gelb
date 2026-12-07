@@ -82,13 +82,13 @@ class TestAssignmentTargetValidation:
         assert "Cannot assign array[int, 5] to scalar 'int'" in str(error.error)
         assert "Scalars cannot hold array values" in str(error.hint)
     
-    def test_3d_array_assignment_error_message(self):
-        """Test 3D array assignment error messages."""
+    def test_matrix_assignment_error_message(self):
+        """Test 2D array assignment error messages."""
         test_code = minimal_gelb_program_1d(
             initializer_content="""
-                array[bool, {3, 4, 5}] tensor;
+                array[bool, {3, 4}] matrix;
                 bool flag;
-                flag = tensor;  // Invalid: 3D array to scalar
+                flag = matrix;  // Invalid: 2D array to scalar
                 f.out[x | 0] = 0;
             """
         )
@@ -103,7 +103,7 @@ class TestAssignmentTargetValidation:
         assert hasattr(error, 'node')
         
         # Check content
-        assert "Cannot assign array[bool, {3, 4, 5}] to scalar 'bool'" in str(error.error)
+        assert "Cannot assign array[bool, {3, 4}] to scalar 'bool'" in str(error.error)
         assert "array indexing" in str(error.hint)
         assert "[0, 1]" in str(error.hint)  # Example indexing
     
