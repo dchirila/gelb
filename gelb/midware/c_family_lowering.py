@@ -7,6 +7,7 @@ from gelb.gelb_ast import ASTNodes as A
 from gelb.frontend.ASTInvariantValidator import (
     canonicalize_types, check_c_lowering, check_stage2,
     c_value_edges, c_global_matrices, c_literal_context, c_cross_index_self_assign,
+    c_rank1_initializer,
 )
 from gelb.midware.BlockMutationHelper import declare_temp, fresh_name
 from gelb.midware.c_family_rank2 import flatten_rank2_locals
@@ -220,6 +221,46 @@ def lift_sum_args(ast):
                          (A.Identifier_N, A.RectSelOfLatticeInDFs_N), 'gelb_sum_in_')
 
 
+def lift_upstream_dfs(ast):
+    """Bind streaming calls in source order before lowering literal stores."""
+    for group in (ast.dynamics, ast.gauges):
+        for block in group or ():
+            counter = itertools.count(0)
+            statements = []
+            for stmt in block.stmts or ():
+                direct = c_rank1_initializer(stmt)
+                stack = [(p, k, n, False) for p, k, n in reversed(list(c_value_edges(stmt)))]
+                while stack:
+                    parent, key, node, visited = stack.pop()
+                    if not visited:
+                        stack.append((parent, key, node, True))
+                        stack.extend((p, k, n, False)
+                                     for p, k, n in reversed(list(c_value_edges(node))))
+                        continue
+                    if not (isinstance(node, A.IntrinsicFunctionCall_N)
+                            and node.function_name == 'upstream_dfs' and node is not direct):
+                        continue
+                    canonical = node.canonical_type
+                    if canonical is None or canonical.rank != 1:
+                        continue
+                    cr = node.code_range
+                    decl_type = copy.deepcopy(node.inferred_type)
+                    decl_type.shape = A.IntLiteral_N(cr, canonical.dims[0])
+                    decl_type.canonical_type = canonical
+                    reference = A.Identifier_N(cr, fresh_name(block, 'gelb_upstream_', counter))
+                    reference.inferred_type = copy.deepcopy(decl_type)
+                    reference.canonical_type = canonical
+                    reference.symbol_tag = 'variable declaration'
+                    decl = A.VariableDeclarationStmt_N(
+                        cr, decl_type, copy.deepcopy(reference), initial_value=node)
+                    declare_temp(block, decl)
+                    statements.append(decl)
+                    _replace(parent, key, reference)
+                statements.append(stmt)
+            if block.stmts is not None:
+                block.stmts.elements = statements
+
+
 def isolate_self_aliased_array_assignments(ast):
     """Evaluate cross-index reads before writing any element of the target."""
     for group in (ast.initializers, ast.dynamics, ast.gauges):
@@ -286,6 +327,7 @@ def prepare_c_family_ast(ast, *, capture_ast=None, strict_invariants=True):
     desugar_local_array_slices(c_ast)
     lift_matmul_args(c_ast)
     lift_sum_args(c_ast)
+    lift_upstream_dfs(c_ast)
     expand_literal_slice_stores(c_ast)
     isolate_self_aliased_array_assignments(c_ast)
     canonicalize_types(c_ast)

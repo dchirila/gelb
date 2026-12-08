@@ -118,6 +118,19 @@ def c_value_nodes(root):
             stack.extend(edge[2] for edge in reversed(list(c_value_edges(node))))
 
 
+def c_rank1_initializer(stmt):
+    """Return the expression that can use the rank-1 declaration emitter."""
+    if not isinstance(stmt, A.VariableDeclarationStmt_N):
+        return None
+    declared = stmt.data_type.canonical_type
+    if declared is None or declared.rank != 1:
+        return None
+    value = stmt.initial_value
+    while isinstance(value, A.TypePromotionNode_N):
+        value = value.expr
+    return value
+
+
 _CROSS_INDEX_INTRINSICS = ('matmul', 'sum', 'dot_prod', 'determinant', 'transpose', 'inverse')
 
 
@@ -295,6 +308,12 @@ class ASTInvariantValidator:
                             raise GeLBInternalInvariantError('C-family residual multi-element array store')
                 _check_c_flat_values(block, matrices)
                 for stmt in block.stmts or ():
+                    direct = None if group is ast.initializers else c_rank1_initializer(stmt)
+                    for node in c_value_nodes(stmt):
+                        if (isinstance(node, A.IntrinsicFunctionCall_N)
+                                and node.function_name == 'upstream_dfs' and node is not direct):
+                            raise GeLBInternalInvariantError(
+                                'C-family upstream_dfs must initialize a rank-1 declaration')
                     if isinstance(stmt, A.DestructuringAssignmentStmt_N):
                         raise GeLBInternalInvariantError('C-family residual DestructuringAssignmentStmt_N')
                     if c_cross_index_self_assign(stmt):

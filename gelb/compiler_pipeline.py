@@ -151,6 +151,7 @@ STAGE25_PASS_SPECS: tuple[PipelinePassSpec, ...] = (
     PipelinePassSpec("desugar_local_array_slices", "2.5", "Desugar local array reads", _CODEGEN),
     PipelinePassSpec("lift_matmul_args", "2.5", "Bind matrix-vector arguments", _CODEGEN),
     PipelinePassSpec("lift_sum_args", "2.5", "Bind inline sum arguments", _CODEGEN),
+    PipelinePassSpec("lift_upstream_dfs", "2.5", "Bind non-declaration upstream_dfs calls", _CODEGEN),
     PipelinePassSpec("expand_literal_slice_stores", "2.5", "Expand literal slice stores", _CODEGEN),
     PipelinePassSpec("isolate_self_aliased_array_assignments", "2.5",
                      "Isolate self-aliased array assignments", _CODEGEN),
