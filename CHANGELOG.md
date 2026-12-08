@@ -11,6 +11,9 @@ versions follow upstream end of life and can change in any release.
 
 ### Added
 
+- Use `upstream_dfs(...)` directly in lattice stores, arithmetic, casts,
+  comparisons, destructuring, gauges, and beside inline array literals on
+  `cpu_highway` and `gpu_cuda_cpp` without declaring a local temporary.
 - Support two-dimensional local arrays on `cpu_highway` and `gpu_cuda_cpp`,
   including declarations, element and slice reads and writes, `sum`,
   `transpose`, local-matrix and matrix-matrix `matmul`, function parameters
@@ -38,6 +41,10 @@ versions follow upstream end of life and can change in any release.
 
 ### Changed
 
+- Reject `upstream_dfs(...)` and `bounce_back_dfs(...)` outside dynamic and
+  gauge blocks with a source-located error in every compiler profile,
+  matching `f.in[...]`. Previously, either call could read uninitialized
+  lattice data in an initializer and produce backend-dependent values.
 - Reject array declarations, function parameters and outputs of rank greater
   than two with a source-located error in every compiler profile.
 - Two-dimensional `random()` array broadcasts draw once per element, row by
