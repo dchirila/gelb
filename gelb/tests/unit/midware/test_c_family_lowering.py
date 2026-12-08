@@ -9,7 +9,9 @@ from click.testing import CliRunner
 from gelb import compiler_pipeline as pipeline
 from gelb.frontend.ASTInvariantValidator import check_c_lowering, check_stage2
 from gelb.gelb_ast import ASTNodes as A
-from gelb.midware.c_family_lowering import prepare_c_family_ast, lift_matmul_args
+from gelb.midware.c_family_lowering import (
+    expand_literal_slice_stores, lift_matmul_args, lift_upstream_dfs, prepare_c_family_ast,
+)
 from gelb.tests.test_utils import minimal_gelb_program_1d
 from gelb.utils.exceptions import GeLBInternalInvariantError
 
@@ -365,16 +367,30 @@ def test_scalar_reductions_singletons_globals_and_store_conversion():
     'array[real, 3] u = upstream_dfs(f, x, EX) + {1.0, 2.0, 3.0};',
     'array[real, 3] u; u = upstream_dfs(f, x, EX) + {1.0, 2.0, 3.0};',
 ])
-def test_unsupported_inline_literals_are_located(body):
+def test_upstream_beside_inline_literal_is_prepared_and_emits(body):
+    from gelb.backends.stage3_backend_cpu_highway import generate_cpu_highway
+    from gelb.backends.stage3_backend_gpu_cuda_cpp import generate_cuda_cpp
     from gelb.utils.exceptions import GeLBExTypeError
-    ast = stage2(literal_source(f'array[real, 3] w = f.in[x | :];\n{body}\nf.out[x | :] = w;'))
-    before = pickle.dumps(ast)
+
+    text = literal_source(f'{body}\nf.out[x | :] = u;')
+    result = pipeline.compile_source(
+        text, pipeline.PipelineProfile.CODEGEN,
+        pipeline.PipelineOptions(require_stencils=True, require_geometry=True))
+    original = result.ast
     with pytest.raises(GeLBExTypeError) as error:
-        prepare_c_family_ast(ast)
+        expand_literal_slice_stores(copy.deepcopy(original))
     line, col = error.value._source_location()
     assert line > 0 and col >= 0
     assert 'local array[...] variable' in error.value.hint
-    assert pickle.dumps(ast) == before
+
+    before = pickle.dumps(original)
+    result.ast = prepare_c_family_ast(original)
+    assert pickle.dumps(original) == before
+    temp, = _upstream_temps(result.ast.dynamics[0])
+    assert temp.name.name == 'gelb_upstream_0'
+    context = pipeline.build_backend_context(result)
+    for generate in (generate_cpu_highway, generate_cuda_cpp):
+        assert 'g_gelb_upstream_0' in generate(result.ast, backend_context=context)
 
 
 @pytest.mark.parametrize('argument', ['{w[0], 2.0}', 'w[1:]', '2.0 * w[1:]'])
@@ -608,3 +624,205 @@ def test_swap_keeps_the_dynamic_vector_body(tmp_path, monkeypatch, layout):
     result = CliRunner().invoke(cli, [str(path), "--storage-layout", layout, "-o", str(out)])
     assert result.exit_code == 0, result.output
     assert "// Dynamic: D (B) -- SIMD" in out.read_text()
+
+
+def _upstream_temps(block):
+    return [s for s in block.stmts if isinstance(s, A.VariableDeclarationStmt_N)
+            and s.name.name.startswith('gelb_upstream_')
+            and isinstance(s.initial_value, A.IntrinsicFunctionCall_N)
+            and s.initial_value.function_name == 'upstream_dfs']
+
+
+@pytest.mark.parametrize('right_lattice', ['f', 'g'])
+def test_upstream_temporaries_follow_source_order_and_avoid_names(right_lattice):
+    text = literal_source(
+        f'real gelb_upstream_1 = real(x); '
+        f'f.out[x | :] = 0.5 * (upstream_dfs(f, x, EX) + upstream_dfs({right_lattice}, x, EX)) '
+        f'+ gelb_upstream_1 + gelb_upstream_0; g.out[x | :] = g.in[x | :];',
+        gauge='p = sum(2.0 * upstream_dfs(f, x, EX));')
+    text = text.replace('global_constants {', 'global_constants { const real gelb_upstream_0 = 1.0;')
+    text = text.replace('lattice h(', 'lattice g(1, 3, real, 64, true); lattice h(')
+    text = text.replace('initializer I {', 'initializer I { g.out[x | :] = 2.0;')
+    _, lowered = prepared_unchanged(text)
+    dynamic, gauge = lowered.dynamics[0], lowered.gauges[0]
+    left, right = _upstream_temps(dynamic)
+    assert [s.name.name for s in (left, right)] == ['gelb_upstream_2', 'gelb_upstream_3']
+    assert [s.initial_value.arguments[0].name for s in (left, right)] == ['f', right_lattice]
+    assert left.initial_value.code_range.start_col < right.initial_value.code_range.start_col
+    gauge_temp, = _upstream_temps(gauge)
+    assert gauge_temp.name.name == 'gelb_upstream_1'
+    for block, decl in [(dynamic, left), (dynamic, right), (gauge, gauge_temp)]:
+        assert block.symbol_defs.get_symbol_definition(decl.name.name).value is decl
+        assert decl.data_type.canonical_type.dims == (3,)
+
+
+@pytest.mark.parametrize('dtype', ['real', 'int'])
+def test_upstream_keeps_direct_rank1_declarations_and_existing_assignment_bind(dtype):
+    text = literal_source('array[real, 3] a = upstream_dfs(f, x, EX); '
+                          'array[real, 3] r; r = upstream_dfs(f, x, EX); '
+                          'f.out[x | :] = ' + ('r + a;' if dtype == 'real' else 'int(r + a);'),
+                          dtype=dtype).replace('f.out[x | :] = 1.0;', 'f.out[x | :] = 1;')
+    _, lowered = prepared_unchanged(text)
+    block = lowered.dynamics[0]
+    assert not _upstream_temps(block)
+    a, = [s for s in block.stmts if isinstance(s, A.VariableDeclarationStmt_N) and s.name.name == 'a']
+    call = a.initial_value
+    if dtype == 'int':
+        assert isinstance(call, A.TypePromotionNode_N)
+        call = call.expr
+    assert call.function_name == 'upstream_dfs'
+    store, = [s for s in block.stmts if isinstance(s, A.VariableDeclarationStmt_N)
+              and s.name.name == 'gelb_store_0']
+    assert any(isinstance(n, A.IntrinsicFunctionCall_N) and n.function_name == 'upstream_dfs'
+               for n in value_nodes(store.initial_value))
+
+
+def test_upstream_lifts_children_before_their_parent():
+    # Build a synthetic value dependency. The source language requires a
+    # coordinate identifier, so no valid stencil can nest calls this way.
+    ast = stage2(literal_source('f.out[x | :] = upstream_dfs(f, x, EX);'))
+    store = ast.dynamics[0].stmts[0]
+    outer = store.rhs
+    inner = copy.deepcopy(outer)
+    outer.arguments[1] = inner
+    lift_upstream_dfs(ast)
+    first, second = _upstream_temps(ast.dynamics[0])
+    assert first.initial_value is inner
+    assert second.initial_value is outer
+    assert outer.arguments[1].name == first.name.name
+    assert store.rhs.name == second.name.name
+
+
+@pytest.mark.parametrize('dims', [None, (), (1, 3)])
+def test_upstream_exemption_requires_a_rank1_declaration(dims):
+    from gelb.gelb_ast.CanonicalType import CanonicalType
+
+    ast = stage2(literal_source('array[real, 3] a = upstream_dfs(f, x, EX); f.out[x | :] = a;'))
+    block = ast.dynamics[0]
+    stmt = block.stmts[0]
+    stmt.data_type.canonical_type = CanonicalType('real', dims) if dims is not None else None
+    lift_upstream_dfs(ast)
+    temp, = _upstream_temps(block)
+    assert stmt.initial_value.name == temp.name.name
+
+
+def test_upstream_lift_types_a_reference_before_global_refresh():
+    ast = stage2(literal_source('f.out[x | :] = 2.0 * upstream_dfs(f, x, EX);'))
+    store = ast.dynamics[0].stmts[0]
+    call, = [n for n in value_nodes(store) if isinstance(n, A.IntrinsicFunctionCall_N)]
+    # The call's canonical type is the source of truth even when its
+    # inferred type syntax has not itself been canonicalized.
+    call.inferred_type.canonical_type = None
+    lift_upstream_dfs(ast)
+    decl, = _upstream_temps(ast.dynamics[0])
+    use, = [n for n in value_nodes(store) if isinstance(n, A.Identifier_N)
+            and n.name == decl.name.name]
+    assert decl.data_type.canonical_type == use.canonical_type == call.canonical_type
+    assert use.inferred_type.canonical_type == call.canonical_type
+    assert decl.data_type.shape.value == 3
+
+
+@pytest.mark.parametrize('rhs', [
+    'upstream_dfs(f, x, EX)', '2.0 * upstream_dfs(f, x, EX)',
+    '{1.0, 2.0, 3.0} + upstream_dfs(f, x, EX)',
+])
+def test_check_c_lowering_refuses_unprepared_upstream(rhs):
+    ast = stage2(literal_source(f'f.out[x | :] = {rhs};'))
+    with pytest.raises(GeLBInternalInvariantError, match='upstream_dfs must initialize a rank-1'):
+        check_c_lowering(ast)
+
+
+def test_check_c_lowering_refuses_unprepared_gauge_upstream():
+    ast = stage2(literal_source(
+        'f.out[x | :] = f.in[x | :];',
+        gauge='array[real, 3] values = 2.0 * upstream_dfs(f, x, EX); p = values[0];',
+    ))
+    with pytest.raises(GeLBInternalInvariantError, match='upstream_dfs must initialize a rank-1'):
+        check_c_lowering(ast)
+
+
+def test_check_c_lowering_refuses_even_a_bound_upstream_in_initializer():
+    ast = stage2(literal_source('array[real, 3] a = upstream_dfs(f, x, EX); f.out[x | :] = a;'))
+    ast.initializers[0].stmts = ast.dynamics[0].stmts
+    with pytest.raises(GeLBInternalInvariantError, match='upstream_dfs must initialize a rank-1'):
+        check_c_lowering(ast)
+
+
+def test_highway_expression_emitter_requires_bound_upstream():
+    from gelb.backends.stage3_backend_cpu_highway import generate_cpu_highway
+
+    result = pipeline.compile_source(
+        literal_source('f.out[x | :] = upstream_dfs(f, x, EX);'),
+        pipeline.PipelineProfile.CODEGEN,
+        pipeline.PipelineOptions(require_stencils=True, require_geometry=True))
+    context = pipeline.build_backend_context(result)
+    with pytest.raises(GeLBInternalInvariantError, match='upstream_dfs must initialize a rank-1') as error:
+        generate_cpu_highway(result.ast, storage_layout='aos', backend_context=context)
+    assert type(error.value) is GeLBInternalInvariantError
+
+
+@pytest.mark.parametrize('config', ['soa', 'aos', 'cbt', 'cuda'])
+@pytest.mark.parametrize('grid,build', [
+    (grid, build) for grid in ('D1Q3', 'D2Q5', 'D3Q7') for build in ('default', 'strict')
+] + [('D2Q9', 'plain'), ('D2Q9', 'default')])
+def test_upstream_direct_store_matches_bound_emission(grid, build, config, monkeypatch):
+    from itertools import product
+    import re
+
+    from gelb.backends.stage3_backend_cpu_highway import generate_cpu_highway
+    from gelb.backends.stage3_backend_gpu_cuda_cpp import generate_cuda_cpp
+
+    monkeypatch.setenv('GELB_HAS_AVX512', '1')
+    dim, q = int(grid[1]), int(grid[3])
+    coords = ', '.join('xyz'[:dim])
+    axes = ('EX', 'EY', 'EZ')[:dim]
+    velocities = [(0,) * dim]
+    for axis in range(dim):
+        for sign in (1, -1):
+            velocities.append(tuple(sign if i == axis else 0 for i in range(dim)))
+    if q == 9:
+        velocities.extend(product((1, -1), repeat=2))
+    constants = ' '.join(
+        f'const array[int, {q}] {axis} = {{{", ".join(str(v[i]) for v in velocities)}}};'
+        for i, axis in enumerate(axes)
+    )
+    velocity = axes[0] if dim == 1 else '{' + ', '.join(axes) + '}'
+    shape = ('64', '{64, 8}', '{64, 8, 4}')[dim - 1]
+    periodic = ('true', '{true, true}', '{true, true, true}')[dim - 1]
+    bounds = ', '.join(':' for _ in range(dim))
+    pull = f'upstream_dfs(f, {coords}, {velocity})'
+    options = pipeline.PipelineOptions(
+        require_stencils=True, require_geometry=True,
+        enable_slice_simplify=build != 'plain', enable_scalar_cse=build != 'plain',
+    )
+
+    def emit(binding, rhs):
+        text = f'''
+        simulation_description("streaming");
+        global_constants {{ {constants} }}
+        lattices {{ lattice f({dim}, {q}, real, {shape}, {periodic}); }}
+        initializer I {{ f.out[{coords} | :] = real(x); }}
+        dynamic D {{ {binding} f.out[{coords} | :] = {rhs}; }}
+        gauge G -> (real p) {{ p = f.in[{coords} | 0]; }}
+        node_classes {{ node_class B(I, D, G); }}
+        geometry {{ nodes[{bounds}] = B; }}
+        '''
+        result = pipeline.compile_source(text, pipeline.PipelineProfile.CODEGEN, options)
+        result.ast = prepare_c_family_ast(result.ast)
+        context = pipeline.build_backend_context(result)
+        kwargs = {'backend_context': context, 'strict_fp': build == 'strict'}
+        if config == 'cuda':
+            return generate_cuda_cpp(result.ast, **kwargs)
+        return generate_cpu_highway(result.ast, storage_layout=config, **kwargs)
+
+    direct = emit('', pull)
+    bound = emit(f'array[real, {q}] fIn = {pull};', 'fIn')
+    assert 'g_gelb_upstream_0' in direct
+    direct = direct.replace('g_gelb_upstream_0', 'g_fIn')
+    if grid == 'D2Q9' and build == 'default':
+        reads = r'^\s*g_fIn\[\d+\] = [^\n]+;'
+        bound_reads = re.findall(reads, bound, re.MULTILINE)
+        assert bound_reads
+        assert re.findall(reads, direct, re.MULTILINE) == bound_reads
+    else:
+        assert direct.encode() == bound.encode()

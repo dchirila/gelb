@@ -209,3 +209,157 @@ def test_mixed_velocity_sets_match_uniform_controls(tmp_path, monkeypatch, backe
         for name, array in actual.items():
             assert (array.shape, array.dtype) == (expected[name].shape, expected[name].dtype)
             assert array.tobytes() == expected[name].tobytes(), name
+
+
+@pytest.mark.parametrize('backend,layout', STREAMING_CONFIGS)
+@pytest.mark.parametrize('case,dim,q,dtype,plain', [
+    pytest.param('direct', 1, 3, 'real', False, id='d1q3'),
+    pytest.param('direct', 2, 5, 'real', False, id='d2q5'),
+    pytest.param('direct', 2, 5, 'real', True, id='d2q5-plain'),
+    pytest.param('direct', 2, 9, 'real', False, id='d2q9'),
+    pytest.param('direct', 2, 9, 'real', True, id='d2q9-plain'),
+    pytest.param('direct', 3, 7, 'real', False, id='d3q7'),
+    pytest.param('direct', 2, 5, 'real32', False, id='real32'),
+    pytest.param('direct', 2, 5, 'int', False, id='int'),
+    pytest.param('direct', 1, 3, 'int8', False, id='int8'),
+    pytest.param('direct', 1, 3, 'bool', False, id='bool'),
+    pytest.param('q9-literal', 2, 9, 'real', False, id='d2q9-literal'),
+    *(pytest.param(case, 1, 3, dtype, False, id=case) for case, dtype in [
+        ('expressions', 'real'), ('literal-locals', 'real'), ('two-lattices', 'real'),
+        ('mixed', 'real'), ('bool-logical', 'bool'), ('widen', 'real32'),
+        ('nonperiodic', 'real'), ('partial', 'real'), ('cast', 'real'),
+        ('compare', 'real'), ('destructure', 'real'), ('gauge', 'real'),
+        ('matrix', 'real'), ('bounce-positions', 'real'),
+    ]),
+])
+def test_streaming_expression_matches_bound_fortran(tmp_path, monkeypatch, backend, layout,
+                                                   case, dim, q, dtype, plain):
+    _skip_cbt_without_avx512(layout)
+    flags = [f'--storage-layout {layout}'] if layout else []
+    if plain:
+        flags.extend(['--no-slice-simplify', '--no-scalar-cse'])
+    main = tmp_path / 'expression'
+    main.mkdir()
+    monkeypatch.setenv('GELBC_EXTRA', ' '.join(flags))
+    actual = run_source(main, backend, _streaming_expression_source(case, dim, q, dtype),
+                        timesteps=2)
+    control = tmp_path / 'bound'
+    control.mkdir()
+    monkeypatch.delenv('GELBC_EXTRA')
+    expected = run_source(control, 'cpu_fortran_serial',
+                          _streaming_expression_source(case, dim, q, dtype, bound=True),
+                          timesteps=2)
+    fields = [name for name in expected if name.startswith('p')]
+    assert fields and any(np.unique(expected[name][-1]).size > 1 for name in fields)
+    for name in fields:
+        a, b = actual[name], expected[name]
+        assert (a.shape, a.dtype) == (b.shape, b.dtype)
+        assert a.tobytes() == b.tobytes(), name
+
+
+def _streaming_expression_source(case, dim, q, dtype, *, bound=False):
+    coords = ', '.join('xyz'[:dim])
+    axes = ('EX', 'EY', 'EZ')[:dim]
+    velocities = [(0,) * dim]
+    for axis in range(dim):
+        for sign in (1, -1):
+            velocities.append(tuple(sign if i == axis else 0 for i in range(dim)))
+    if q == 9:
+        velocities.extend(itertools.product((1, -1), repeat=2))
+    constants = ' '.join(
+        f'const array[int, {q}] {axis} = {{{", ".join(str(v[i]) for v in velocities)}}};'
+        for i, axis in enumerate(axes)
+    )
+    velocity = axes[0] if dim == 1 else '{' + ', '.join(axes) + '}'
+    shape = ('64', '{64, 8}', '{64, 8, 4}')[dim - 1]
+    periodic = ('true', '{true, true}', '{true, true, true}')[dim - 1]
+    bounds = ', '.join(':' for _ in range(dim))
+    out, local = f'f.out[{coords} | :]', f'f.in[{coords} | :]'
+    other = f'g.out[{coords} | :]'
+
+    dynamic = {
+        'direct': f'{out} = PULL;',
+        'q9-literal': f'{out} = {{1.0, 0.5, 0.25, 1.0, 0.5, 1.0, 0.5, 0.25, 1.0}} * PULL;',
+        'expressions': f'{out} = 2.0 * PULL + (-PULL + 1.0) + PULL + {local};',
+        'literal-locals': (
+            f'array[real, 3] a = PULL + {{1.0, 2.0, 3.0}}; '
+            f'array[real, 3] b; b = PULL + {{4.0, 5.0, 6.0}}; {out} = a + b;'
+        ),
+        'two-lattices': f'{out} = 0.5 * (PULL + SECOND); {other} = g.in[{coords} | :];',
+        'mixed': f'{out} = 0.5 * (PULL + BOUNCE);',
+        'bool-logical': f'{out} = !PULL && {{true, true, false}};',
+        'widen': f'{out} = {local}; {other} = PULL;',
+        'nonperiodic': f'{out} = PULL;',
+        'partial': f'{out} = {local}; g.out[x | 0] = 0.0; g.out[x | 1:3] = PULL;',
+        'cast': f'{out} = {local}; {other} = real32(PULL);',
+        'compare': f'{out} = {local}; {other} = PULL > 0.5;',
+        'destructure': f'real a; real b; real c; {{a, b, c}} = 2.0 * PULL; {out} = {{c, a, b}};',
+        'gauge': f'{out} = {local};',
+        'matrix': (
+            'array[real, {2, 3}] m = {{1.0, 2.0, 3.0}, {0.0, 0.0, 0.0}}; '
+            f'm[1, :] = 2.0 * PULL; {out} = m[0, :] + PULL + m[1, :];'
+        ),
+        'bounce-positions': (
+            f'{out} = BOUNCE; g.out[x | 0:2] = 2.0 * BOUNCE; '
+            'g.out[x | 3:5] = {1.0, 0.5, 0.25} * BOUNCE;'
+        ),
+    }[case]
+    other_type, other_q = {
+        'two-lattices': ('real', q), 'widen': ('real', q), 'cast': ('real32', q),
+        'compare': ('bool', q), 'partial': ('real', 4), 'bounce-positions': ('real', 6),
+    }.get(case, (None, 0))
+
+    def initial(lattice, count, kind, offset):
+        cell = ' + '.join(f'{2 ** axis} * {coord}' for axis, coord in enumerate('xyz'[:dim]))
+        return ' '.join(
+            f'{lattice}.out[{coords} | {i}] = ' +
+            ((f'mod({cell} + {i}, {i + 2}) == 0;') if kind == 'bool'
+             else f'{kind}({cell} + {i + offset})' + (' * 0.25;' if kind == 'real' else ';'))
+            for i in range(count)
+        )
+
+    lattice = f'lattice f({dim}, {q}, {dtype}, {shape}, '
+    lattice += f'{"false" if case == "nonperiodic" else periodic});'
+    initializer = initial('f', q, dtype, 0)
+    if other_type is not None:
+        lattice += f' lattice g({dim}, {other_q}, {other_type}, {shape}, {periodic});'
+        initializer += initial('g', other_q, other_type, 7)
+
+    readings = [('f', i) for i in range(q)]
+    readings.extend(('g', i) for i in range(other_q))
+    fields = [f'p{i}' for i in range(len(readings))]
+    gauge = ' '.join(f'{name} = real({lat}.in[{coords} | {i}]);'
+                     for name, (lat, i) in zip(fields, readings))
+    if case == 'gauge':
+        fields.append('pulled')
+        gauge += ' pulled = sum(2.0 * PULL);'
+
+    def place_reads(body):
+        declarations = []
+        for label, fn, lat in [('PULL', 'upstream_dfs', 'f'), ('SECOND', 'upstream_dfs', 'g'),
+                               ('BOUNCE', 'bounce_back_dfs', 'f')]:
+            if label in body:
+                call = f'{fn}({lat}, {coords}, {velocity})'
+                if bound:
+                    name = label.lower()
+                    declarations.append(f'array[{dtype}, {q}] {name} = {call};')
+                    body = body.replace(label, name)
+                else:
+                    body = body.replace(label, call)
+        return ' '.join([*declarations, body])
+
+    wall = (f'dynamic Keep {{ {out} = {local}; }}' if case == 'nonperiodic' else '')
+    wall_class = 'node_class Wall(I, Keep, G);' if wall else ''
+    paint = 'nodes[0] = Wall; nodes[63] = Wall;' if wall else ''
+    outputs = ', '.join(f'real {name}' for name in fields)
+    return f'''
+    simulation_description("streaming expressions");
+    global_constants {{ {constants} }}
+    lattices {{ {lattice} }}
+    initializer I {{ {initializer} }}
+    dynamic D {{ {place_reads(dynamic)} }}
+    {wall}
+    gauge G -> ({outputs}) {{ {place_reads(gauge)} }}
+    node_classes {{ node_class Bulk(I, D, G); {wall_class} }}
+    geometry {{ nodes[{bounds}] = Bulk; {paint} }}
+    '''

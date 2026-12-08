@@ -11,6 +11,7 @@ from gelb.backends.highway.addressing import ConstCoord
 from gelb.backends.highway.simd_types import EmittedValue, ScalarFallbackRequired
 
 from gelb.type_table import UnifiedTypeTable as Types
+from gelb.utils.exceptions import GeLBInternalInvariantError
 
 import math
 
@@ -632,16 +633,10 @@ class ExpressionEmitMixin:
             return self._value(call, self._emit_intrinsic_bounce_back_dfs(call, df_var),
                                lane_kind)
         if fname == 'upstream_dfs':
-            # upstream_dfs as an *expression* would mean its result is
-            # used in-place (e.g. f.out[x|:] = upstream_dfs(...) + ...).
-            # The backend handles only the explicit-temporary case
-            # (`array[real, q] var = upstream_dfs(...)`).  Emit a clear
-            # error here -- the alternative is a substantial refactor.
-            raise NotImplementedError(
-                "cpu_highway: upstream_dfs(...) only supported as the "
-                "right-hand side of a local array declaration "
-                "(`array[real, q] var = upstream_dfs(...);`).  "
-                "Wrap it in a temporary if needed.")
+            # Stage 2.5 lifts these calls into declarations and checks
+            # that none reach the expression emitter.
+            raise GeLBInternalInvariantError(
+                'C-family upstream_dfs must initialize a rank-1 declaration')
         if fname == 'matmul':
             return self._value(call, self._emit_intrinsic_matmul(call, df_var), lane_kind)
         raise NotImplementedError(
