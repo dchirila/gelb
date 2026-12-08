@@ -16,7 +16,7 @@ class LatticeAccessContextValidator:
 
     Rules:
       - f.out[...] (RectSelOfLatticeOutDFs_N) only in initializer and dynamic
-      - f.in[...]  (RectSelOfLatticeInDFs_N)  only in dynamic and gauge
+      - f.in[...], upstream_dfs(...) and bounce_back_dfs(...) only in dynamic and gauge
       - No lattice selections in global_constants
     """
 
@@ -86,6 +86,21 @@ class LatticeAccessContextValidator:
                     "f.in[...] can only be used in dynamic and gauge "
                     "blocks (it reads from the lattice)"
                 )
+
+        if (block_type not in _FIN_ALLOWED and isinstance(node, IntrinsicFunctionCall_N)
+                and node.function_name in ('upstream_dfs', 'bounce_back_dfs')):
+            call = f"{node.function_name}(...)"
+            if block_type == 'function':
+                raise GeLBExTypeError(
+                    node, "GeLB functions cannot have side effects",
+                    f"Functions cannot read from lattices ({call}). "
+                    "Pass lattice data through function parameters instead."
+                )
+            block_label = block_type.replace('_', ' ')
+            raise GeLBExTypeError(
+                node, f"'{call}' cannot appear in {block_label} block",
+                f"{call} can only be used in dynamic and gauge blocks (it reads from the lattice)"
+            )
 
         # Recurse into child nodes
         for attr_name in vars(node):
