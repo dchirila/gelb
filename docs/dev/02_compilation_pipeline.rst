@@ -347,8 +347,9 @@ vector path keeps its zero pruning and emission.
 
 The same pass binds a multi-element local store's complete RHS to
 ``gelb_store_k`` before emitting single-element stores, preserving overlapping
-slice assignments. An ``upstream_dfs`` RHS outside a declaration is also
-bound first. Selection index lists live in the pass, not on AST nodes.
+slice assignments. An ``upstream_dfs`` call used directly as the RHS of an
+assignment to a local array is also bound to ``gelb_store_k`` here.
+Selection index lists live in the pass, not on AST nodes.
 Canonical types are refreshed inside the pass before later preparation steps.
 The emitters need only a single-element local store and a scalar two-index
 read of a global matrix; CUDA inherits both from Highway.
@@ -386,6 +387,20 @@ dependency order and per-block naming rules as the ``matmul`` lifts.
 Matrix values have already been flattened, so this also prepares 2-D
 ``sum`` expressions.
 
+Next, ``lift_upstream_dfs`` binds each remaining ``upstream_dfs`` call to a
+typed ``gelb_upstream_k`` local before the statement that uses it. The
+pass numbers locals in source order within each dynamic or gauge block,
+skips occupied names, and leaves calls that initialize rank-one arrays in
+place, including the ``gelb_store_k`` bindings. Stage 1a's
+``validate_lattice_access_context`` rejects both streaming intrinsics in
+initializers, functions and global constants because they read the lattice.
+
+On D2Q9, a direct lattice store from ``upstream_dfs`` keeps a DF store loop
+in the default build. The bound form's store can be unrolled during
+Stage 2. Both forms emit the same reads and give identical values. With
+slice simplification and scalar CSE disabled, they emit the same code
+after renaming the temporary.
+
 Pass 48, ``expand_literal_slice_stores``, expands a literal-bearing lattice
 slice store into independent scalar stores, including partial slices and
 single-direction array-typed stores. Stores without a value literal stay
@@ -403,8 +418,7 @@ sets and untyped multidimensional literal wrappers are syntax, not value
 literals. Residual inline literals and slices in unsupported matrix
 arguments, scalar statements or expressions containing unsupported array
 intrinsics receive a located ``GeLBExTypeError`` advising a local array
-binding. In particular, ``upstream_dfs`` beside an inline literal in arithmetic
-remains unsupported.
+binding.
 
 After literal slice stores are expanded,
 ``isolate_self_aliased_array_assignments`` binds the right-hand side of a
@@ -424,7 +438,9 @@ Gate G2.5 runs ``check_c_lowering`` and ``check_stage2`` from
 :source:`gelb/frontend/ASTInvariantValidator.py`. The former requires each
 one-dimensional ``matmul`` vector to be a bare identifier resolving in the
 block or program table. Each one-dimensional ``sum`` argument must be a
-resolvable identifier or a direct lattice DF slice. The gate also rejects
+resolvable identifier or a direct lattice DF slice. Each ``upstream_dfs``
+call must initialize a rank-one array declaration in a dynamic or gauge
+block, optionally through a type promotion. The gate also rejects
 residual value-position local-array slices, literals in lattice stores, and
 literals outside supported
 one-dimensional elementwise declarations or assignments, with the same
