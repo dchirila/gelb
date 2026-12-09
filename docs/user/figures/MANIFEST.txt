@@ -26,8 +26,16 @@ Per-figure status:
   16_mlups_backend_comparison.png                not regenerated
   17_rb_onset_validation.png                     not regenerated
 
+  20_pull_streaming.svg / .pdf                   analytical D2Q9 diagram
+  20_fullway_bounce_back.svg / .pdf               analytical D2Q9 diagram
+
+The streaming diagrams use a deterministic drawing script without
+inputs from simulation runs. Regenerate the four vector files with:
+    uv run python scripts/gen_streaming_figures.py
+
 Regenerate from scratch with:
     rm docs/user/figures/*.png docs/user/figures/*.gif \
-       docs/user/figures/*.svg
+       docs/user/figures/*.svg docs/user/figures/*.pdf
     python scripts/gen_tutorial_figures.py
+    uv run python scripts/gen_streaming_figures.py
     node scripts/gen_vscode_screenshots.mjs   # vscode_*.png

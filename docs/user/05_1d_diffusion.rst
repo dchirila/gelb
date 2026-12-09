@@ -288,7 +288,8 @@ The dynamic block: BGK collision + pull streaming
 
 Four lines of physics.  Line by line:
 
-**Line 1:** ``upstream_dfs(f, x, EX)`` is the streaming intrinsic.
+**Line 1:** ``upstream_dfs(f, x, EX)`` is the pull-streaming intrinsic
+(see :doc:`20_streaming_intrinsics`).
 It returns a 3-element array where the ``i``-th entry is the DF
 ``i`` at the upstream cell — that is, the cell you would reach by
 taking one step *against* the direction of motion encoded in

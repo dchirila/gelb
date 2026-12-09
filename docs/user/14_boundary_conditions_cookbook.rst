@@ -60,7 +60,9 @@ cheat-sheet of :doc:`03_gelb_in_10_minutes`.
 Moving-wall bounce-back
 ========================
 
-A bounce-back wall sends every population that reaches it back
+See :doc:`20_streaming_intrinsics` for the per-slot rule and a runnable
+comparison with explicit reads. A bounce-back wall sends every
+population that reaches it back
 along its link; ``bounce_back_dfs`` makes that a one-liner.  For a
 wall moving at velocity :math:`u_w`, add a momentum-transfer term to
 each reflected DF:
