@@ -297,7 +297,8 @@ Random numbers:
                    for an example of random initial conditions.
 ================== =====================================================
 
-Both streaming intrinsics read the lattice and are valid only in
+See :doc:`20_streaming_intrinsics` for the read formulas and a complete
+D2Q9 example. Both streaming intrinsics read the lattice and are valid only in
 ``dynamic`` and ``gauge`` blocks. In an initializer, function, or
 ``global_constants`` block they produce a source-located error.
 

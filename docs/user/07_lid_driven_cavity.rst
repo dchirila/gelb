@@ -237,10 +237,11 @@ results are summed, ``dot_prod(EX, fIn)`` is the direct translation.
 Bounce-back with ``bounce_back_dfs``
 -------------------------------------
 
-The no-slip walls use **full-way bounce-back** (Krüger et al. (2017)
-§5.3.3.2): a wall cell stores the populations that arrive from the
-fluid and sends each one back, inverted, on the next step.  In GeLB
-this is a one-liner:
+See :doc:`20_streaming_intrinsics` for a diagram of the two updates and
+a complete example. The no-slip walls use **full-way bounce-back**
+(Krüger et al. (2017) §5.3.3.2): a wall cell stores the populations that
+arrive from the fluid and sends each one back, inverted, on the next
+step.  In GeLB this is a one-liner:
 
 .. code-block:: gelb
 

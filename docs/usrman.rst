@@ -28,19 +28,20 @@ reduced-gravity ocean model.  One chapter steps outside LBM: Conway's
 Game of Life, written in GeLB, shows that GeLB compiles stencil
 updates in general, not only lattice Boltzmann models.
 
-**Part C — Reference material.**  Boundary condition cookbook, stencil
-visualisation, performance and backends, validation and convergence,
+**Part C — Reference material.**  Streaming and bounce-back, the boundary
+condition cookbook, stencil visualisation, performance and backends,
+validation and convergence,
 numerical semantics, and a cross-reference table mapping each tutorial
 chapter to the relevant sections of Krüger et al. and Mohamad (2nd ed.).
 
 .. note::
 
-   All tutorial figures are reproducible from scratch by running
-   ``python scripts/gen_tutorial_figures.py`` from the repository
-   root, and the VS Code screenshots by
+   From the repository root, run
+   ``uv run python scripts/gen_tutorial_figures.py`` for the worked examples
+   and ``uv run python scripts/gen_streaming_figures.py`` for the streaming
+   diagrams. Generate the VS Code screenshots with
    ``node scripts/gen_vscode_screenshots.mjs`` (Linux, under ``xvfb``).
-   Committed figures under ``docs/user/figures/`` come with a
-   ``MANIFEST.txt`` recording the git commit they were rendered at.
+   See ``docs/user/figures/MANIFEST.txt`` for figure provenance.
 
 **Acknowledgements.**  GeLB grew out of research supervised by Gerrit
 Lohmann (Alfred Wegener Institute, Bremerhaven), who secured its funding
@@ -104,6 +105,7 @@ tutorial.
 .. toctree::
    :maxdepth: 2
 
+   user/20_streaming_intrinsics
    user/14_boundary_conditions_cookbook
    user/15_stencil_visualisation
    user/16_performance_backends
