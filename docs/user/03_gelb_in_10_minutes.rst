@@ -2,26 +2,20 @@
 GeLB in 10 Minutes
 ====================
 
-This chapter is a language reference card.  It is deliberately
-short: no physics, no examples, no prose — just the structural
-skeleton of a GeLB program, the reserved symbols, and the built-in
-intrinsics.  Read it once straight through, then come back to it
-whenever you need to look something up.
-
-.. note::
-
-   Every GeLB feature in this chapter is used in at least one
-   worked example in Part B, so you don't need to memorise any of
-   it — just know where to find it.
+Use this chapter as a reference for program structure, reserved names,
+types, and intrinsics.
 
 The anatomy of a GeLB program
 =============================
 
-A GeLB source file is a sequence of top-level blocks, each
-introduced by a keyword.  There are eight block kinds; every
-program uses all of them except ``global_constants`` (optional).
-Top-level blocks may appear in any order. Within each block, a name
-must be declared before it is used. A typical arrangement is:
+A GeLB file contains a simulation description and top-level blocks.
+They may appear in any order. A program needs one description, one
+lattice block, one node-class block and one geometry block. It also
+needs at least one initializer, dynamic and gauge. Constants and user
+functions are optional.
+
+The following structural sketch omits most weights and the velocity
+vectors. See :doc:`04_hello_world` for a complete program.
 
 .. code-block:: gelb
 
@@ -61,13 +55,13 @@ must be declared before it is used. A typical arrangement is:
         nodes[:, :] = BULK;
     }
 
-The eight block kinds, from top to bottom:
+The description and the eight block kinds:
 
 ============================ ====================================================
 Block                        Purpose
 ============================ ====================================================
 ``simulation_description``   One-line string shown in tool output; required.
-``global_constants``         Compile-time constants available throughout the program (optional); each can be overridden with the ``-D`` flag of ``gelb-run``.
+``global_constants``         Optional compile-time constants. Scalar constants can be overridden with ``-D``.
 ``lattices``                 Declare one or more ``lattice(d, q, dtype, size, periodicity)``.
 ``function``                 User-defined pure, side-effect-free functions (optional).
 ``initializer``              Write initial values into ``f.out``.
@@ -77,32 +71,30 @@ Block                        Purpose
 ``geometry``                 Assign node classes to spatial regions of the grid.
 ============================ ====================================================
 
-Names declared in ``global_constants`` cannot be reused by block locals,
-function inputs or outputs, or gauge outputs. Locals in separate blocks may
-share a name.
-
-The first line of every program is a ``simulation_description(...)``
-call — not a block, just a one-line metadata string.  It shows up in
-tool output and NetCDF attributes.
+Names in ``global_constants`` cannot be reused by block locals, function
+inputs or outputs, or gauge outputs. The description appears in tool
+output and NetCDF metadata.
 
 Lattices
 ========
 
-A lattice declaration has five positional arguments:
+Lattice declaration syntax (angle brackets denote placeholders):
 
 .. code-block:: gelb
 
     lattice <name>(
         <dimensionality>,     // 1, 2, or 3
         <Q>,                  // number of distribution functions (e.g. 3, 5, 9, 19)
-        <dtype>,              // int / real / int32 / real32 / real64 / bool
+        <dtype>,              // scalar type, e.g. real or bool
         <grid_size>,          // scalar for 1D, {Nx, Ny} for 2D, {Nx, Ny, Nz} for 3D
         <periodicity>         // bool for 1D, {px, py} for 2D, ...
     );
 
-All dimensions, Q values, dtype choices, grid sizes, and periodicity
-flags must be compile-time constants (or arithmetic on compile-time
-constants).  Common velocity sets:
+Use a literal or named constant for the dimension and DF count, a scalar
+type name for the element type, and compile-time constants for grid size
+and periodicity. All lattices share grid size and periodicity.
+
+Common velocity sets:
 
 ================= ==== ==== =====================================
 Name              d    Q    Typical use
@@ -120,7 +112,7 @@ GeLB itself does not encode these names; you pass the number of DFs
 as the ``q`` parameter and supply your own velocity and weight
 arrays as global constants (``EX``, ``EY``, ``EZ``, ``W``).
 
-Multi-lattice programs declare several lattices in the same block:
+Multi-lattice fragment. Supply the grid constant ``N`` in ``global_constants``:
 
 .. code-block:: gelb
 
@@ -134,8 +126,7 @@ See :doc:`09_rayleigh_benard` for a working multi-lattice example.
 Reserved implicit symbols
 ==========================
 
-Seven identifiers are reserved inside simulation blocks.  You
-**cannot** use them for your own variables:
+Initializer, dynamic and gauge blocks provide these implicit symbols:
 
 ================== =====================================================
 Symbol             Meaning
@@ -150,14 +141,10 @@ Symbol             Meaning
                    snapshot, ``1..num_timesteps`` in the time loop.
 ================== =====================================================
 
-These names are *only* reserved inside ``initializer`` / ``dynamic`` /
-``gauge`` blocks.  You are free to use ``x``, ``y``, ``z``, ``t``
-etc. as parameter names inside user-defined ``function`` blocks —
-functions see their caller's arguments, not the implicit coordinate
-symbols.  Inside the ``geometry`` block, ``x``, ``y`` and ``z`` are
-also available, but only within the condition of a ``where`` paint
-(see :ref:`the geometry paragraph <geometry-paints>` below); ``t`` is not, because
-the geometry is fixed for the whole run.
+Implicit names are reserved at program scope and in simulation blocks.
+Functions can use ``x``, ``y``, ``z`` and ``t`` as ordinary names.
+Geometry can use the active grid sizes, and its coordinates are available
+only inside a :ref:`where paint <geometry-paints>`.
 
 Reserved words
 ==============
@@ -165,8 +152,9 @@ Reserved words
 The block keywords (``simulation_description``, ``global_constants``,
 ``lattices``, ``lattice``, ``initializer``, ``dynamic``, ``gauge``,
 ``function``, ``node_classes``, ``node_class``, ``masked``,
-``geometry``, ``nodes``, ``where``, ``border``), the type names, the
-intrinsic function names and ``in`` / ``out`` / ``const`` cannot be
+``geometry``, ``nodes``, ``where``, ``border``), the type names (including
+``array`` and reserved ``real16``), intrinsic function names, and
+``in``, ``out``, ``const``, ``true`` and ``false`` cannot be
 used as identifiers.  Eight further words are reserved and cannot be
 used as identifiers: ``enter``, ``leave``, ``reduce``, ``reduction``,
 ``update``, ``global_variables``, ``transition`` and ``zone``.
@@ -182,16 +170,12 @@ snapshots of every lattice:
 - ``f.out[...]`` writes into the **next** timestep's state
   (the "new" data, not yet visible to anyone).
 
-A read from ``f.in`` cannot observe a write from ``f.out`` made
-earlier in the same timestep, anywhere on the grid, by any worker,
-in any order.  This is a language-level contract, not an
-implementation detail.  It makes pull-streaming dynamics safe by
-construction, lets the compiler parallelise freely across cells,
-and allows future backends to drop the second buffer without
-breaking user code.
+The buffers swap after each step. A read cannot see a write made in the
+same step, even at a neighbouring cell.
 
 The ``|`` separator in ``f.out[x, y | 3]`` is phase-space notation:
-spatial coordinates on the left, DF index on the right.
+spatial coordinates on the left, DF index on the right. These selection
+sketches show the index notation in isolation:
 
 .. code-block:: gelb
 
@@ -209,19 +193,16 @@ with equal bounds (``| 3:3``) is the single DF ``| 3``, a scalar.
 ``| :`` (or ``| 0:``) is all DFs, an array of ``q`` elements even when
 ``q`` is 1.  The declared length must match the slice; the compiler
 reports a mismatch.
-Every DF index and slice bound, in reads and writes, is a compile-time
-constant on all backends. Use literal indices, constants, or pure calls
-with constant arguments; ``| mod(x, 9)`` and mutable-variable indices
-are rejected. Values and coefficients over constant selectors may vary
-at run time.
+DF indices and slice bounds must be compile-time constants.
+Such expressions may use literals, constants (including earlier block
+constants and active grid sizes where available), elements of constant
+arrays, arithmetic, casts and pure calls with constant arguments.
+``| mod(x, 9)`` is invalid because the DF index depends on the cell.
 
 Each spatial index is relative to the current cell: its own
 coordinate plus or minus a constant integer (``x``, ``x + 2``, or
 an expression that simplifies to that form), with the coordinates
-in the order ``x, y, z``. The offset may use literal integers, global
-or earlier block-local integer constants, ``-D`` overrides, ``Nx``/``Ny``/``Nz``,
-elements of constant integer arrays, constant integer arithmetic and casts,
-or pure function calls with constant arguments. A ``real`` or ``bool`` value
+in the order ``x, y, z``. A ``real`` or ``bool`` offset
 needs an explicit integer cast, such as ``int(1.0)`` or ``int(EX[1])``.
 Absolute coordinates and run-time offsets are refused.
 The compiler rejects any other index (``2 * x``, ``N - 1 - x``,
@@ -250,13 +231,8 @@ applies to same-class neighbours too, and three rules follow:
   belongs to a static node class (explained below) its values are
   those its initializer set, and an empty masked class holds zero DFs
   by guarantee.
-- **coverage is checked per cell.**  Every DF a block reads must be
-  written at that cell, in the right phase (see below), by the cell's
-  own blocks or by a push landing there.  In essence, this rules out
-  ever reading uninitialised data.
-
-The DF selection of a write must be known at compile time: a literal
-or constant index, a constant slice such as ``0:2``, or ``:``.
+- **coverage is checked per cell.** Every DF a block reads must have
+  a defined value in the input buffer.
 
 Prefer local writes where you have the choice.  Reading from the
 neighbours and writing the cell's own values ("pull" streaming) is
@@ -288,7 +264,7 @@ names already.
 Built-in intrinsics
 ===================
 
-Math intrinsics (scalar arguments only in this version):
+Math intrinsics take scalar arguments. This list shows names, not calls:
 
 .. code-block:: gelb
 
@@ -321,16 +297,16 @@ Random numbers:
                    for an example of random initial conditions.
 ================== =====================================================
 
-Streaming intrinsics — not required, but they make the usual LBM
-dynamic block much more compact:
+Both streaming intrinsics read the lattice and are valid only in
+``dynamic`` and ``gauge`` blocks. In an initializer, function, or
+``global_constants`` block they produce a source-located error.
 
 ``upstream_dfs(f, x, y, {EX, EY})``
    Pull-streaming read.  Returns an array of ``Q`` values, one per
    DF, where the ``i``\ -th entry is
    ``f.in[x - EX[i], y - EY[i] | i]``.  Wraps around periodic
    dimensions.  On a non-periodic dimension a read outside the grid
-   is rejected at compile time, so a node class painted on the grid
-   edge cannot use it.  This is what makes LBM streaming a one-liner.
+   is rejected at compile time for the cells that execute the block.
 
 ``bounce_back_dfs(f, x, y, {EX, EY})``
    Bounce-back wall.  Returns an array of ``Q`` values where the
@@ -349,17 +325,19 @@ In 3D it is ``upstream_dfs(f, x, y, z, {EX, EY, EZ})``.
 Velocity sets may mix global constant arrays of any integer or real width,
 and every element must have an integral value.
 ``bounce_back_dfs`` takes the same arguments. Both return an array with
-``Q`` elements of the named lattice's type.
+``Q`` elements of the named lattice's type. Use ``upstream_dfs`` directly
+in a lattice store, such as
+``f.out[x, y | :] = upstream_dfs(f, x, y, {EX, EY});``, or in arithmetic,
+casts, comparisons, destructuring, gauges and expressions beside inline
+array literals. Writing either call twice reads twice. Bind the result
+to a local array if you need it more than once.
 
 User-defined functions
 ======================
 
-GeLB functions are pure, side-effect-free, and cannot read or write
-lattices (they take their inputs as arguments): the result depends on
-the arguments alone, as in functional programming (Hughes, *Why
-Functional Programming Matters*, The Computer Journal 32, 1989, is a
-short, accessible introduction).  They come in two flavours depending
-on output count:
+Functions cannot read or write lattices. Pass lattice data as arguments.
+A single output makes a call an expression. Multiple outputs require
+destructuring into declared targets, as in these fragments:
 
 .. code-block:: gelb
 
@@ -384,29 +362,15 @@ on output count:
     array[real, 2] u;
     {rho, u} = ComputeMacros(fIn);
 
-A call stores each argument in its parameter, as a declaration stores
-its initializer: the argument is converted to the parameter's type (an
-``int32`` argument for an ``int`` parameter is widened, an ``int`` for
-an ``int32`` parameter keeps its low bits, a scalar for an array
-parameter is broadcast), and an argument a declaration could not hold
-is an error (a ``real`` for an ``int`` parameter, an ``int`` for a
-``bool`` one, an array of another length).  A destructuring call stores
-each output in its target the same way.  Inside the function, the
-parameters and outputs have their declared types, whatever the caller
-passes.  A call whose arguments are constants is evaluated at compile
-time, like an intrinsic of constants, and its errors are compile-time
-errors (:doc:`19_numerical_semantics`, *Constant folding*).
-
-A function works on copies of its arguments: assigning a parameter, or
-an element of an array parameter, never changes the caller's variable,
-and a destructuring call stores its outputs in its targets once the
-body is done, so ``{w, q} = Two(w);`` computes both outputs from the
-``w`` passed in.
+Arguments and destructured results follow the usual assignment and
+broadcast rules for their declared types. Calls on constant arguments
+can be evaluated at compile time. See :doc:`19_numerical_semantics`
+for the conversion and folding rules.
 
 Targets of a destructuring assignment must be distinct. For a one-dimensional
 array, each element follows the scalar assignment rule for its target.
 All elements are evaluated before any target is written, so
-``{a, b} = {b, a};`` swaps the values on every backend.
+``{a, b} = {b, a};`` swaps the values.
 
 Functions can call other functions, but **not recursively** (the
 compiler detects direct and indirect recursion and rejects it).  A
@@ -417,7 +381,8 @@ version, and the compiler says so at the call.
 Node classes and geometry
 ==========================
 
-A ``node_class`` binds up to three blocks into a named class:
+A ``node_class`` binds up to three blocks into a named class. These
+fragments refer to blocks declared elsewhere:
 
 .. code-block:: gelb
 
@@ -427,12 +392,12 @@ A ``node_class`` binds up to three blocks into a named class:
         node_class GHOST() masked;                      // masked — no gauge
     }
 
-The three positional arguments are ``(initializer, dynamic, gauge)``
-in that order.  You can omit the dynamic (a "static" node class: for
+The order is ``(initializer, dynamic, gauge)``, with at most one block
+of each kind. You can omit the dynamic (a "static" node class: for
 a cell which belongs to it, the values are those its initializer set —
 useful for Dirichlet walls) or use the ``masked`` keyword to hide a node
-class from the gauge output (its cells are NaN-filled and it may not
-carry a gauge; an initializer and a dynamic still run if present).
+class from gauge output. A masked class cannot carry a gauge. Its
+initializer and dynamic still run if present.
 An empty masked class, ``node_class SOLID() masked;``, holds defined
 zero DFs — useful for solid obstacles you don't want in your plots.
 When node classes carry different gauges, the output file holds every
@@ -445,8 +410,8 @@ and ``real64``); otherwise ``gelbc`` reports an error.
 
 .. _geometry-paints:
 
-Geometry paints node classes onto spatial regions via array-slice
-notation:
+Geometry paints node classes onto spatial regions. This fragment assumes
+the named classes, grid constant and predicate function are declared:
 
 .. code-block:: gelb
 
@@ -471,12 +436,9 @@ a rectangle (or a single cell) given by constant, inclusive bounds:
 ``nodes[where condition] = CLASS;`` is a *predicate paint*: the
 condition is a ``bool`` expression in which ``x``, ``y`` and ``z``
 (as many as the lattice has dimensions) stand for the cell being
-considered; it may use constants, the scalar math intrinsics and pure
-single-output functions (not recursive ones), and it is evaluated once
-per cell at compile time, with the numeric widths the program declares:
-``real32(...)`` rounds and ``int32(...)`` wraps there as they do at run
-time.  The coordinates are available only inside a ``where``
-condition; a rectangle paint takes constant bounds.
+considered. The compiler evaluates it once per cell using the program's
+declared numeric widths. It can use compile-time constants and pure
+single-output calls.
 
 Ordinary and predicate paints apply in their source order, and a later
 paint overrides an earlier one whatever its kind (CSS-like semantics).
@@ -536,20 +498,11 @@ variable.  To keep an expression in single precision, write
 3.0;`` in ``global_constants``).  The full promotion table,
 including what the intrinsics return, is in :doc:`19_numerical_semantics`.
 
-Arrays and array literals have at most two dimensions: 1-D vectors and
-2-D matrices. Numeric leaves share a common
-type regardless of order: ``{2, 0.5, 0}`` contains three real values.
-Use an explicit conversion when combining boolean and numeric values.
+Arrays have at most two dimensions: vectors and matrices. Matrix
+literals use nested rows. Use an explicit cast when mixing booleans
+and numbers in a literal.
 
-A leaf of a one- or two-dimensional literal may be a scalar or a
-one-dimensional array of length one. The latter contributes its sole
-scalar value, preserving its element type: ``{a1, 5.0}`` has the same
-values as ``{a1[0], 5.0}`` when ``a1`` has length one. Longer arrays and
-higher-rank arrays are rejected as elements. The velocity-set argument
-``{EX, EY[, EZ]}`` of ``upstream_dfs`` and ``bounce_back_dfs`` is a
-separate form. Multidimensional literals still contain nested rows.
-
-Array types couple element type and shape into a single type:
+Array type syntax (these are type expressions, not declarations):
 
 .. code-block:: gelb
 
@@ -557,30 +510,23 @@ Array types couple element type and shape into a single type:
     array[real, {3, 3}]      // 3x3 matrix
     array[int, 4]            // 4-element int vector
 
-Two-dimensional locals work on every backend, including function parameters
-and outputs, ``sum``, ``transpose`` and ``matmul``. Element and slice reads
-and assignments work for both vectors and matrices. Slice bounds are inclusive;
-``m[0, :] = m[:, 0];`` saves the entire right-hand side before writing the row,
-so overlapping selections are simultaneous.
+Vectors and matrices support element and slice reads and assignments.
+Name every axis in a selection: use ``m[1, :]`` for row 1. A selection
+such as ``m[1]`` on a matrix is diagnosed during type checking, including
+in an uncalled function. Slice bounds are inclusive, and overlapping
+assignments are simultaneous: ``m[0, :] = m[:, 0];`` saves the whole column
+before writing the row.
 
 Each type name doubles as an explicit cast intrinsic:
 ``int(3.7)`` yields ``3``, ``real(n)`` promotes an int to real,
 ``int8(255)`` truncates to an 8-bit representation, and ``bool(0)`` yields
 ``false`` while ``bool(0.5)`` yields ``true``.
 
-A variable declared inside an ``initializer``, ``dynamic`` or ``gauge``
-block belongs to that block.  Two blocks may give a local the same name
-with a different type or array length; each block computes with its own
-declaration.
-
 ``const`` declares a compile-time constant in ``global_constants`` and
 inside ``initializer``, ``dynamic``, ``gauge`` and ``function`` blocks.
-A local initializer may use literals, global constants, earlier constants
-in that block, active grid dimensions, and pure calls with constant arguments.
-User functions remain unavailable in ``global_constants`` initializers.
-It cannot depend on coordinates, ``t``, mutable variables, function inputs
-or outputs, lattice values, or ``random()``. Use an ordinary typed variable
-for a value computed at run time.
+Its initializer must be a compile-time constant. Calls to user functions
+are unavailable in ``global_constants``. Use an ordinary variable for a
+value computed at run time.
 
 Expressions and control flow
 =============================
@@ -595,19 +541,13 @@ explicit tensor operations.
 
 Comparisons and logical operators also work element by element. An array
 and a scalar use the scalar for each element. Two arrays must have the
-same shape. The result has boolean elements, and ``!`` keeps its
-operand's shape.
+same shape. ``!`` keeps its operand's shape.
 
-Scalar ``&&`` and ``||`` evaluate left to right and can skip direct
-operations in the right operand when the left operand decides the result.
-Fortran does this in optimized builds. The compiler evaluates
-``random()`` draws, user-function calls and non-identifier ``dot_prod``
-arguments with the statement. On Highway and CUDA it also evaluates
-non-identifier ``transpose`` arguments, either non-identifier ``matmul``
-argument, and 1-D or 2-D ``sum`` arguments that are neither names nor direct
-lattice slices with the statement.
-Guard a divisor directly, for example with ``10 / max(t, 1)``.
-Array ``&&`` and ``||`` evaluate both operands element by element.
+Scalar ``&&`` and ``||`` can skip direct operations on the right (on
+Fortran, in optimized builds). Operations the compiler moves ahead of
+the statement still run. See :doc:`19_numerical_semantics` for the
+exceptions and guard a divisor directly, for example with
+``10 / max(t, 1)``. Array ``&&`` and ``||`` evaluate both operands.
 
 **What GeLB does not have:**
 
@@ -620,8 +560,7 @@ Array ``&&`` and ``||`` evaluate both operands element by element.
   comparison (write the comparison inline, as here).
 - ``while`` / ``for`` loops.  Array operations and the implicit
   per-cell loop around every ``initializer`` / ``dynamic`` / ``gauge``
-  block cover most situations where these would be needed (the Hughes
-  paper cited above shows the general pattern).
+  block cover many uses for loops.
 - ``print`` / ``write``.  All output goes through ``gauge`` blocks
   and lands in NetCDF.
 
@@ -632,8 +571,8 @@ data-dependent control-flow branches inside the per-cell kernel.
 Command-line constants
 =======================
 
-Any ``const`` in ``global_constants`` can be overridden at compile
-time with ``-D NAME=VALUE``:
+Override a scalar in ``global_constants`` with ``-D NAME=VALUE``.
+Supply a scalar literal compatible with the declared type:
 
 .. code-block:: bash
 

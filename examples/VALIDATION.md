@@ -167,11 +167,13 @@ zeros sit at y=0.5 and y=NY-1.5 to within the small viscosity-
 dependent offset discussed above, so both the coefficient *and* the
 wall position are accurate.
 
-For TRT with `Lambda = 3/16`, the gauge reports post-collision velocity.
-The raw profile converges at second order in the table above. Subtracting
-`0.5 * G / rho` from each fluid cell's velocity recovers the midpoint
-parabola with relative L2 errors of 6.23e-12, 3.19e-11, 1.39e-10, 6.05e-10
-at NY = 16, 32, 64, 128, respectively. These runs used NX = 8 and
+For TRT with `Lambda = 3/16`, the gauge reads post-collision `f.in`
+after the buffer swap. Its raw velocity profile converges at second
+order. The standard forced-LBM midpoint velocity is
+`u_phys = u_post - 0.5 * G / rho` (Krüger et al. 2017, section 6.2).
+It agrees with the parabola to round-off, with relative L2 errors of
+order 1e-11 to 1e-9 at NY = 16 through 128. The trailing digits depend
+on the backend. The runs used NX = 8 and
 `G = 1e-5 * (30 / (NY - 2))^2` to hold the Mach number constant.
 
 

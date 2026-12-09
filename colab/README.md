@@ -25,3 +25,4 @@ sets `GELB_PYTHON` to the notebook's interpreter, which `gelb-run` uses
 to start the compiler. A pip installation has no Highway library, so
 the CPU notebooks select the Fortran backend (`-b cpu_fortran_serial`);
 the default `cpu_highway` backend needs a source checkout.
+The notebooks deliberately stay on `v1.0.0` for this release.

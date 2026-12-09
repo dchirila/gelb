@@ -86,11 +86,11 @@ Key design principles:
 - AST validation for backend consumption
 
 ### Backends
-- **CPU Serial Fortran** (`cpu_fortran_serial`, gfortran): strictly single-threaded by design — educational source-level reference + bit-equivalence correctness anchor; 1D/2D/3D grids, multi-node-class geometry, periodic BCs, bounce-back walls, NetCDF + stdout output, automatic MLUPS measurement
+- **CPU Serial Fortran** (`cpu_fortran_serial`, gfortran): single-threaded reference implementation; 1D/2D/3D grids, multi-node-class geometry, periodic BCs, bounce-back walls, NetCDF + stdout output, automatic MLUPS measurement
 - **CPU Portable SIMD** (`cpu_highway`, default; g++ + Google Highway + OpenMP): cross-platform vectorized backend (x86 AVX-512 / AVX2 / SSE; ARM NEON), the multi-threaded performance backend
-- **GPU CUDA C++** (`gpu_cuda_cpp`, nvcc): CUDA backend for NVIDIA GPUs with device kernels, device-side node-class maps, multi-lattice examples, cuRAND support for `random()`, SoA layout, and optional captured `cudaGraph_t` execution. See the backend documentation and example smoke tests for the currently validated feature set.
+- **GPU CUDA C++** (`gpu_cuda_cpp`, nvcc): CUDA backend for NVIDIA GPUs with device kernels, device-side node-class maps, multi-lattice examples, cuRAND support for `random()`, SoA layout, and optional captured `cudaGraph_t` execution.
 - **Explicit-width FP types**: `real32` / `real64`, with every operation rounded to its type; bare real literals are `real` (binary64), and single-precision literals are written as explicit casts such as `real32(1.0)` or as `real32` constants
-- **CLI constant overrides**: `-D NAME=VALUE` to override `global_constants` without editing source
+- **CLI constant overrides**: `-D NAME=VALUE` to override scalar `global_constants` without editing source
 - **User-defined functions**: pure functions with one or more named outputs (`function F(real z) -> (real y)`), multi-output calls by destructuring assignment; every call is inlined at compile time
 
 ## Installation
@@ -262,6 +262,8 @@ geometry {
 }
 ```
 
+Run `gelbc --version` to see the installed compiler version.
+
 ## Language Restrictions
 
 GeLB intentionally restricts certain features to enable automatic parallelization:
@@ -273,7 +275,7 @@ GeLB intentionally restricts certain features to enable automatic parallelizatio
 - **No pointers**: Direct memory manipulation not allowed
 - **No user-defined types**: Built-in types only (int, real, bool)
 
-### Supported Alternatives
+### Programming model
 - **Intrinsic functions**: `sum`, `dot_prod`, `matmul`, `transpose`, `inverse`, `determinant`, `upstream_dfs`, `bounce_back_dfs`, `random`, `sin`, `cos`, `tan`, `tanh`, `sqrt`, `exp`, `log`, `abs`, `min`, `max`, `mod`, `atan2`
 - **Node classes**: Different behavior for different spatial regions
 - **Pure functions**: Mathematical functions without side effects
@@ -282,16 +284,24 @@ GeLB intentionally restricts certain features to enable automatic parallelizatio
 ## Reserved Keywords
 
 The following are reserved and cannot be used as identifiers:
-- Implicit coordinates: `x`, `y`, `z` — reserved in all blocks *except* user-defined function parameters and local variables
-- Implicit dimension constants: `Nx`, `Ny`, `Nz` — reserved in all blocks *except* user-defined function parameters and local variables
-- Implicit timestep counter: `t` — integer holding the current outer-loop index (0 at the pre-loop gauge pass, 1..N during the time loop); available in `initializer`, `dynamic`, and `gauge` blocks; maps to `gelb_timestep` in the Fortran backends
-- Types: `int` (≡ `int64`), `real` (≡ `real64`), `bool` (1-byte logical) (and explicit-width variants: `int8`, `int16`, `int32`, `int64`, `real32`, `real64`). The type names also serve as explicit cast intrinsics — e.g. `int(real_var)` truncates a real to int, `real(int_var)` promotes an int to real.
-- Blocks: `lattice`, `lattices`, `initializer`, `dynamic`, `gauge`, `function`, `global_constants`
+- Implicit coordinates `x`, `y`, `z` and timestep `t` are available in
+  initializer, dynamic and gauge blocks. Functions can use those names
+  for their own parameters and locals. Geometry uses the coordinates in
+  `where` paints and has no timestep.
+- Grid sizes `Nx`, `Ny` and `Nz` are reserved, including in functions.
+- Types: `int` (alias for `int64`), `real` (alias for `real64`), `bool`,
+  `int8`, `int16`, `int32`, `int64`, `real32`, `real64` and `array`.
+  `real16` is reserved and unavailable. Scalar type names also serve as
+  casts, such as `int(x)`, `real(x)` and `bool(x)`.
+- Blocks and metadata: `simulation_description`, `lattice`, `lattices`,
+  `initializer`, `dynamic`, `gauge`, `function` and `global_constants`
 - Node specification: `node_class`, `node_classes`, `geometry`, `nodes`, `masked`
 - Geometry statements: `border`
 - Lattice access: `in`, `out`
 - Constants: `const`, `true`, `false`
 - Intrinsic functions: `sum`, `dot_prod`, `matmul`, `transpose`, `inverse`, `upstream_dfs`, `bounce_back_dfs`, `random`, `sin`, `cos`, `tan`, `tanh`, `sqrt`, `exp`, `log`, `abs`, `min`, `max`, `mod`, `atan2`, `determinant`
+- Reserved for future use: `enter`, `leave`, `reduce`, `reduction`,
+  `update`, `global_variables`, `transition` and `zone`.
 
 ## Documentation
 
