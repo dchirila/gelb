@@ -355,7 +355,8 @@ If you want to see the generated code, pass ``-k`` to keep it:
 ``gelb-run`` leaves ``ex0_int_vec_setto_one.cpp`` and the binary
 in the current directory.  The file is 122 lines of C++: the
 lattice storage, the initializer loop, the gauge output, and the
-time loop that runs the dynamic.  You don't need to read it.  Throughout the rest of the tutorial we will mostly
+time loop that runs the dynamic.  You don't need to read it.  Throughout the
+rest of the tutorial we will mostly
 pretend the generated layer does not exist.
 
 Troubleshooting
@@ -434,7 +435,8 @@ program's blocks and constants, and a click jumps to one.
 **Errors.**  Each time you save, the extension has ``gelbc`` check
 the file and lists what it finds in the *Problems* panel (*View →
 Problems*), with the compiler's message and hint; the name or number
-it points at is underlined in the editor (figure below).  A click on the entry jumps to the
+it points at is underlined in the editor (figure below).  A click on the
+entry jumps to the
 line.  The check runs on save, not while you type.
 
 .. figure:: figures/vscode_problems.png
@@ -463,7 +465,8 @@ you save, and refuses to open while the file has errors.
    The preview of the lid-driven cavity: 3969 fluid nodes, the walls
    on three sides and the moving lid on top.
 
-**Running.**  The sidebar's *Run* view (figure below) holds the parameters ``gelb-run`` would get on the command line, as
+**Running.**  The sidebar's *Run* view (figure below) holds the parameters
+``gelb-run`` would get on the command line, as
 rows you click to edit: the number of time steps (``-n``), how often
 the gauges are written (``-w``), constant overrides (``-D``), the
 backend (``-b``), whether to open the viewer at the end (``--view``),

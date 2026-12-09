@@ -26,7 +26,8 @@ agree*: a default and a plain build give the same bits (on CUDA, with
 nvcc's fusion off), which
 :source:`gelb/tests/numeric/test_generated_runtime.py` checks on every
 backend by holding both builds to an independently compiled C++ oracle
-at zero ULP; its CUDA build passes ``--fmad=false``.  A rewrite that is "close enough" belongs behind a flag, not
+at zero ULP; its CUDA build passes ``--fmad=false``.  A rewrite that is
+"close enough" belongs behind a flag, not
 in the default passes.
 
 **The collinearity rewrite is off by default.**

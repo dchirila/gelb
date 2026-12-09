@@ -496,7 +496,8 @@ uses a central-moment (cascaded) collision operator.
    especially §10.4.2 and §10.5, for the D2Q9 Gram–Schmidt moment
    basis and MRT forcing.
 
-   **Mohamad (2019)** §8.8.2 (*Developing Flow in a Two-Dimensional Channel*) for the channel-flow
+   **Mohamad (2019)** §8.8.2 (*Developing Flow in a Two-Dimensional
+   Channel*) for the channel-flow
    benchmark setup.
 
    **Lallemand, P. & Luo, L.-S.** (2000) "Theory of the lattice

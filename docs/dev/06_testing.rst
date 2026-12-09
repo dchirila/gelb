@@ -9,7 +9,8 @@ Everything is under :source:`gelb/tests/`: ``unit/`` (grouped by
 stage: ``lexing``, ``parsing``, ``ast_building``, ``symbols``,
 ``data_types``, ``type_inference``, ``type_promotion``,
 ``type_validation``, ``validation``, ``midware``, and an empty
-``debugging`` package, plus top-level modules such as :source:`gelb/tests/unit/test_compiler_pipeline.py`),
+``debugging`` package, plus top-level modules such as
+:source:`gelb/tests/unit/test_compiler_pipeline.py`),
 ``integration/`` (end-to-end runs through ``gelbc`` and ``gelb-run``),
 ``numeric/`` (the conformance battery, :doc:`04_backends`),
 ``fixtures/`` (``.gelb`` programs for the regression and hardening
