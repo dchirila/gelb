@@ -83,12 +83,13 @@ in the generated code or in GeLB's runtime helpers: ``gelb-run`` passes
 ``-ffp-contract=off`` to the CPU compilers and ``-fmad=false`` to nvcc,
 and the generated C++ defines ``GELB_STRICT_FP`` before including the
 runtime header, which then accumulates its reductions with a separate
-multiply and addition.  No value-changing native flag is accepted
-either: ``-F`` with ``--strict-fp`` is an error, and so is a
-``GELB_CXXFLAGS``, ``GELB_FFLAGS`` or ``GELB_NVCC_FLAGS`` override that
-carries ``-ffast-math``, ``-Ofast``, ``--use_fast_math``, a
-flush-to-zero or an approximate-division flag — ``gelb-run`` names the
-flag and stops rather than edit your flag string.  What a strict build
+multiply and addition. With ``--strict-fp``, the runner rejects ``-F``
+and checks ``GELB_CXXFLAGS``, ``GELB_FFLAGS`` and ``GELB_NVCC_FLAGS``.
+The check rejects the fast-math family, including ``-ffast-math``,
+``-Ofast`` and ``--use_fast_math``, and flags that explicitly enable
+contraction. It also rejects nvcc's ``ftz=true``, ``prec-div=false`` and
+``prec-sqrt=false`` settings. ``gelb-run`` names the offending flag
+and stops.  What a strict build
 does *not* reach is the inside of the math library: ``sin``, ``exp`` and
 the rest are each backend's implementation, and whatever they fuse
 internally is part of that implementation.  Use a strict build when you

@@ -9,6 +9,42 @@ versions follow upstream end of life and can change in any release.
 
 ## [Unreleased]
 
+### Changed results in shipped examples
+
+Compared with v1.0.0:
+
+- Highway's SoA and CBT layouts use vector random draws in five
+  Rayleigh–Bénard programs: the maintained 2-D and 3-D MRT examples,
+  the paper's 2-D BGK and MRT examples, and the terse paper BGK version.
+  Their seeded values differ on those layouts.
+- The single-precision MRT Taylor–Green and MRT Poiseuille examples
+  (`taylor_green_vortex_2d_mrt_fp32.gelb` and
+  `poiseuille_flow_2d_mrt_fp32.gelb`) use binary32 matrix products on
+  Highway and CUDA.
+- Default CUDA builds of `lbm/3d/taylor_green_vortex_3d_mrt.gelb`
+  show last-bit differences due to nvcc's fused multiply-add contraction
+  and give unchanged results with `--strict-fp`.
+- Seeded Fortran streams change in the five Rayleigh–Bénard programs
+  above and in `gray_scott_2d.gelb`, `game_of_life_random_ICs.gelb`,
+  `hpp_lgca_2d.gelb`, `shan_chen_multiphase_2d_bgk.gelb` and
+  `shan_chen_2d.gelb`. A two-dimensional `random()` fill also draws
+  once per element on Fortran. No shipped example uses that form.
+- `poiseuille_flow_2d_trt.gelb` changes on all backends because it
+  now applies the body force once per step.
+
+Existing programs can also receive new diagnostics. These include
+out-of-range signed integer literals and overrides, non-foldable
+`inverse` or `determinant` calls, out-of-range real-to-integer constant
+array casts, zero in a literal array divisor, integer zero to a negative
+integer power, declarations above rank two, selections missing an
+axis during type checking, and streaming intrinsic calls outside
+dynamics and gauges.
+
+### Known limitations
+
+On Highway and CUDA, a local-array slice bound can be refused if it
+uses a pure function call on a grid-size expression.
+
 ### Added
 
 - Use `upstream_dfs(...)` directly in lattice stores, arithmetic, casts,
@@ -28,13 +64,10 @@ versions follow upstream end of life and can change in any release.
   mixed element types and two-dimensional constant arrays.
 - Accept one-dimensional expressions directly in `sum()` on
   `cpu_highway` and `gpu_cuda_cpp`.
-
 - Add the explicit `bool(x)` cast for scalars and array elements, at compile
   time and run time on all backends.
-
 - `gelbc --visualize-ast --ast-stage c_lowering` shows the C-family lowered
   AST before Highway and CUDA code generation.
-
 - `gelbc --version`.
 - Two geometry-lint warnings: a node class with no cells, and a paint
   range that runs backwards (`nodes[40:30, :]`, which paints nothing).
@@ -45,6 +78,13 @@ versions follow upstream end of life and can change in any release.
   gauge blocks with a source-located error in every compiler profile,
   matching `f.in[...]`. Previously, either call could read uninitialized
   lattice data in an initializer and produce backend-dependent values.
+  A function that called either intrinsic could also run when called
+  from a dynamic or gauge block. Such function bodies now receive a
+  located error.
+- Require a selection to name every array axis during type checking,
+  including in an uncalled function. Write `m[1, :]` for a matrix row.
+- Reject zero in a literal array divisor and integer zero raised to a
+  negative integer power, including element-wise expressions.
 - Reject array declarations, function parameters and outputs of rank greater
   than two with a source-located error in every compiler profile.
 - Two-dimensional `random()` array broadcasts draw once per element, row by
@@ -52,24 +92,18 @@ versions follow upstream end of life and can change in any release.
 - Fortran programs that call `random()` now mix the full 64-bit seed before
   initializing the generator. Seeded streams differ from earlier releases;
   runs with the same seed remain repeatable within a backend.
-
 - Reject three- and four-dimensional array literals with a source location
   in every compiler profile.
-
 - Require explicit conversions such as `int(...)`, `real(...)` or `bool(...)`
   when combining boolean and numeric elements in an array literal.
-
 - Require distinct destructuring targets for function calls and arrays.
   Each array element must satisfy the scalar assignment rule for its target.
-
 - `upstream_dfs` and `bounce_back_dfs` return arrays of the lattice's
   element type. A `dot_prod` of a streamed `real32` lattice with
   `real32` weights now computes in binary32.
-
 - Integral `real` literals in lattice spatial offsets, such as `x + 1.0`,
   now require an explicit integer cast (`x + int(1.0)`). These undocumented
   offsets previously compiled, with a legacy-extension warning from gfortran.
-
 - On `cpu_highway` with the SoA and CBT layouts, a block in which `&&` or
   `||` combines a comparison that depends on the cell (on `x` or on a
   lattice value) is now vectorized: an operand that is the same in every
@@ -78,16 +112,13 @@ versions follow upstream end of life and can change in any release.
   for the first time and calls `random()` now draws from the vector
   generator, so its values under a given `--seed` differ from those of
   earlier versions.
-
 - Block and function `const` initializers must be evaluable at compile time.
   Every DF index and slice bound in reads and writes must also be a
   compile-time constant on every backend, including Fortran. Non-constant
   dependencies now receive source-located frontend errors.
-
 - Names in `global_constants` are reserved in block locals, function
   inputs and outputs, and gauge outputs. Reusing one now reports a
   source-located error instead of silently capturing a different value.
-
 - The packaged installers for macOS and Ubuntu that the 1.0.0 notes
   announced for 1.0.1 move to a later release; the source checkout plus
   the bootstrap script remains the supported install.
@@ -121,7 +152,6 @@ versions follow upstream end of life and can change in any release.
   9.6% velocity excess and restores second-order convergence of the raw
   velocity to the analytical parabola. The midpoint velocity agrees to
   round-off at steady state.
-
 - Real NetCDF gauge fields use NaN as their fill value, preserving finite
   values that match the NetCDF default fill. The viewer displays integer
   default-fill values when the variable has no explicit missing-value attribute.
@@ -130,29 +160,22 @@ versions follow upstream end of life and can change in any release.
 - Infer a common numeric type across all elements of vector and matrix
   literals, preserving fractional values in literals such as `{2, 0.5, 0}`
   on Fortran. Length-one vector elements also work inside matrix rows.
-
 - Fold element-wise `+`, `-`, `*`, `/`, `^` and negation on constant
   vectors and matrices, including `inverse(2.0 * M)` and
-  `determinant(M + M)`. Diagnose zero divisors and integer zero raised to
-  a negative power element by element, including broadcast operands.
-
+  `determinant(M + M)`.
 - Support one-dimensional array destructuring on Highway and CUDA.
   Assignments such as `{a, b} = {b, a};` now swap values on every backend.
-
 - Preserve simultaneous whole-array assignment when the right-hand side
-  reads another index through a reduction, element or slice selection, or
-  array literal. The fix applies to `cpu_highway` and `gpu_cuda_cpp` at
-  every array length and to arrays of 9 or more elements in default
-  `cpu_fortran_serial` builds.
-
+  reads another index through `matmul`, a reduction, an element or slice
+  selection, or an array literal. The fix applies to `cpu_highway` and
+  `gpu_cuda_cpp` at every array length and to arrays of 9 or more elements
+  in default `cpu_fortran_serial` builds.
 - Remove dead two-dimensional temporaries left by function inlining and
   constant folding, including nested calls and function-local constants.
   These programs compile on `cpu_highway` and `gpu_cuda_cpp`.
-
 - Keep locals of 9 or more elements whole when read by short lattice slice
   stores, including 2–8 DFs starting at DF 0 and bare `:` on shorter
   lattices, so the stores retain valid references.
-
 - Fold casts of constant one- and two-dimensional arrays on all backends,
   including `bool()` and narrowing casts. Out-of-range real-to-integer
   elements produce a compile-time diagnostic.
@@ -160,31 +183,25 @@ versions follow upstream end of life and can change in any release.
   and `bounce_back_dfs`. Fractional components remain an error.
 - Emit the minimum signed 64-bit integer with standard Fortran syntax
   in unrolled array elements and periodic spatial offsets.
-
 - Keep local arrays whole when they receive `matmul` or streaming results,
   including assignments to a function output. Keep arrays available for
   element and slice stores on backends that support those stores.
-
 - Preserve scalar types and element widths when expanding singleton
   expressions in lattice slice stores. Fortran can also expand arithmetic
   on local array slices that have exactly one sliced axis.
-
 - Accept a final `//` comment without a newline and report comment-only
   files as empty. Diagnostics for expressions and literals mark their full
   source spans.
-
 - Reject integer literals and `-D` values outside the signed 64-bit range.
   Overrides require valid literal spellings. Repeated `-D` overrides of the
   same name produce a warning, and the last value still wins.
   The literal `9223372036854775808` requires a direct unary minus, so
   `-9223372036854775808` and `x + (-9223372036854775808)` are valid
   while `x - 9223372036854775808` is rejected.
-
 - Report invalid `matmul` ranks, singular matrices, inconsistent lattice
   declarations and non-foldable `inverse` or `determinant` calls as located
   diagnostics. Array index errors point to the first offending reference
   and show each bound call once.
-
 - Minimum signed 64-bit spatial offsets select the correct periodic cell on
   CUDA.
 - Wall-axis validation bounds its work by the grid size, including for very
@@ -199,7 +216,6 @@ versions follow upstream end of life and can change in any release.
   rejects mismatched shapes, array values stored in scalar booleans, and
   array-valued `where` predicates. Comparison and logical shape errors
   show the full operand types.
-
 - On `cpu_highway` with the SoA and CBT layouts, a block that stores a
   per-cell comparison into a local `array[bool, N]`, in the declaration
   or in a later assignment, now builds and runs as a scalar loop. The
@@ -223,10 +239,8 @@ versions follow upstream end of life and can change in any release.
   of the Numerical semantics chapter require. The two backends computed
   it in binary32 before, constants of `+1` and `-1` only, of `+1` only
   and of `-1` only included, so the `real` result held binary32 accuracy.
-
 - `dot_prod` on `cpu_highway` and `gpu_cuda_cpp` accepts lattice slices and
   one-dimensional array expressions directly, matching `cpu_fortran_serial`.
-
 - `cpu_highway` preserves function-call parentheses
   around folded integer arguments such as `abs(x - 5)` in regions with
   a size-1 axis.
@@ -240,7 +254,6 @@ versions follow upstream end of life and can change in any release.
   produce values that alternate between steps. They draw once per cell
   rather than twice, so on `cpu_fortran_serial` and `cpu_highway` subsequent
   draws in these programs change under a given `--seed`.
-
 - `cpu_highway` and `gpu_cuda_cpp` support constant-bound one-dimensional
   slices of local arrays (`w[lo:hi]`) and per-cell SIMD expressions in short
   and `--no-slice-simplify` lattice slice-store literals. Such literals keep
@@ -249,30 +262,25 @@ versions follow upstream end of life and can change in any release.
   lattice slice store uses the local-array declaration's row-summation order,
   which may change low-order bits on inexact inputs. Unsupported inline
   array-literal and slice expressions receive source-located errors.
-
 - `matmul` on `cpu_highway` and `gpu_cuda_cpp` evaluates narrow and mixed-width
   products in the promoted element width instead of using binary64
   intermediates. Non-identifier one-dimensional vector arguments work in
   array declarations, assignments and slice expressions, including nested calls.
-
 - Programs that assign casts of arrays with nine or more elements, use cast
   DF slices in arithmetic, read local array elements, slices or reductions
   inside expanded statements, or nest one-dimensional array literals in
   arithmetic or casts in nine-or-more-DF slice or array statements now compile
   and run across all backends, instead of hitting an internal `gelbc` error
   or a backend compiler failure.
-
 - Preserve bare `t` and grid-dimension arguments in user functions on every
   backend. Resolve constant-assignment checks in the enclosing block and
   `global_constants`, avoiding clashes with sibling locals or function outputs
   while rejecting reassignment of function-local constants.
-
 - Constant array element and slice reads now fold, exposing zero divisors
   and simplifying the heat diffusion example's boundary weights. Open
   slices in global constants and row-major 2-D constant sums work across
   backends; array bounds exposed by inlining receive located diagnostics,
   and overflowing narrow-real constants fold to signed infinities.
-
 - Top-level blocks may appear in any order; references before a local
   declaration remain errors. Named lattice sizes and periodicity resolve
   consistently, including command-line overrides.
@@ -282,7 +290,6 @@ versions follow upstream end of life and can change in any release.
   at zero retain their array type even on a one-DF lattice.
 - One-dimensional array literals accept length-one array expressions as
   scalar elements on every backend and reject larger array elements.
-
 - **A full DF slice of a `q = 1` lattice builds on every backend.**
   `f.out[x | :]` on a lattice with one DF is an array of one element, as
   the type pass already had it, but the backends emitted it as the single

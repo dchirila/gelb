@@ -422,8 +422,8 @@ binding.
 
 After literal slice stores are expanded,
 ``isolate_self_aliased_array_assignments`` binds the right-hand side of a
-whole-array self-assignment to a typed ``gelb_self_k`` local if it selects
-array elements or uses a reduction that reads the assignment target.
+whole-array self-assignment to a typed ``gelb_self_k`` local if a
+selection, reduction, or ``matmul`` reads across indices of the target.
 The copy starts after the temporary is evaluated. Strictly index-aligned
 updates stay in place, and the C-family invariant checks for any residual
 cross-index self-assignment.

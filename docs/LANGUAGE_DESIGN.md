@@ -322,8 +322,8 @@ on one map.
 language stages and cannot be used as identifiers; none of them is an
 implemented feature.
 
-**Note**: `nodes` is equivalent to `node_range` from the thesis. The
-`read_geometry_from_file` statement still needs more testing.
+`nodes` is equivalent to the thesis's `node_range`. Reading a node map
+from a file is not part of the current geometry grammar.
 
 ### Border repainting
 
@@ -331,10 +331,11 @@ implemented feature.
 of one node class as another.
 
 **Syntax**: `border(SOURCE) = TARGET;` — after all paints, repaints the
-cells of SOURCE that have at least one in-domain axis-aligned neighbor
-(the `2*d` face neighbors: ±1 in any dimension; diagonals are not
-inspected and periodic seams are not crossed) of a different class as
-TARGET. Interior cells remain as SOURCE: the rule repaints the source's
+cells of SOURCE that have at least one neighbour of a different class as
+TARGET. The rule inspects the full Moore neighbourhood (all
+`3^d - 1` axis and diagonal neighbours, eight in 2-D and 26 in 3-D).
+It wraps across periodic seams and skips neighbours outside non-periodic
+edges. Interior cells remain as SOURCE: the rule repaints the source's
 inner boundary, not an outer ring. Border rules execute in their own
 source order, even when written between paints; each reads one
 snapshot of the map and applies its replacements simultaneously, and a
@@ -431,13 +432,10 @@ immediately. With the masked-cell guarantee in place, a program whose
 output differs between a normal run and a `--poison-uninit` run is
 reading genuinely undefined memory — a compiler bug worth reporting.
 
-### Multiple initializers per node-class
+### Initializers per node class
 
-**Decision**: Allow more than one `initializer` for each node-class.
-
-**Rationale**:
-- Avoids imposing unnecessary constraints on users
-- More flexible than the thesis version (which allowed only one)
+A node class names at most one initializer. Put the initialization for
+all lattices belonging to that class in the same block.
 
 ### Lattice size and periodicity location
 
@@ -594,7 +592,7 @@ arguments and return a value:
 real s = sin(x);
 real d = sqrt(a*a + b*b);
 real m = mod(i, n);
-array[real, 3] s = sum(matrix);
+real s = sum(matrix);
 ```
 
 They include `sin`, `cos`, `tan`, `tanh`, `sqrt`, `exp`, `log`, `abs`,
@@ -605,7 +603,11 @@ exactly like regular function calls.
 ### Lattice operations (`upstream_dfs`, `bounce_back_dfs`)
 
 `upstream_dfs(lat, x, y, {EX, EY})` and `bounce_back_dfs(lat, x, y,
-{EX, EY})` *look* like intrinsic calls but have **special semantics**:
+{EX, EY})` read the current lattice. Both are restricted to dynamic and
+gauge blocks. Using either in an initializer, function, or global-constant
+declaration gives a source-located error.
+
+Their arguments have special semantics:
 
 - The first argument is **a lattice name**, not an expression. The
   compiler binds it as a lattice reference, not as a value to evaluate.
@@ -632,9 +634,9 @@ element type, gathered from neighboring cells:
   leaving a non-periodic grid gives the cell's own
   `f.in[x, y | opp(i)]`, which nothing streams.
 
-These are *the* canonical LBM streaming operations, baked into the
-language because expressing them with manual per-DF reads would be
-tedious and stencil-extraction would have to recover the pattern.
+Use `upstream_dfs` directly in a lattice store or an expression,
+including beside an array literal. Two calls perform two reads. Bind the
+result to a local array to reuse it.
 
 ```gelb
 dynamic Stream {
@@ -652,11 +654,9 @@ dynamic BounceBack {
 
 **Why expose these as intrinsics rather than letting users write them
 manually?** The compiler reads the velocity set at code-generation
-time, computes per-DF offsets and the opposite-DF mapping, and emits
-straight-line Fortran array constructors. A hand-written equivalent
-would force the user to repeat the velocity set as numeric literals
-in every dynamic block, and the compiler's stencil analysis would
-have to reverse-engineer the pattern.
+time and computes per-DF offsets and the opposite-DF mapping. Each
+backend emits the corresponding reads. A hand-written equivalent repeats
+the offsets and DF indices in every streaming block.
 
 ### Type-cast intrinsics (`int(x)`, `real(x)`, ...)
 

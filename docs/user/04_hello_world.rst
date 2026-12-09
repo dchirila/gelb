@@ -65,13 +65,9 @@ Let's walk through it.
 
     simulation_description("Pretty much the hello world of GeLB");
 
-Every GeLB program begins with this one-line call.  The string is
-stored as a NetCDF global attribute; ``gelbc`` prints it after
-parsing, as ``Simulation: "..."``, and ``gelb-view`` shows it in
-the *Info* column of its file tree.  Its only purpose is human
-orientation — strip it out and the program still compiles and
-runs identically, but future-you will thank present-you for
-writing a one-sentence summary.
+Every GeLB program needs one description. The compiler prints it as
+``Simulation: "..."`` and stores it in the NetCDF global metadata.
+``gelb-view`` shows it in the *Info* column of its file tree.
 
 ``lattices`` — where the data lives
 ------------------------------------
@@ -121,12 +117,10 @@ coordinate (``0``, ``1``, ..., ``31``), and the compiler wraps the
 block body in an implicit loop over every cell in the node class.
 You never write the loop yourself.
 
-The left-hand side ``f.out[x | 0]`` reads as "DF index 0 at site
-``x``, write channel".  The ``|`` separator is phase-space
-notation (the creator of GeLB is a physicist, and it looks nice) —
-spatial coordinates on the left, DF index on the right — so ``f.out[x | 0]`` means "write to the 0th distribution function
-at cell ``x``".  Because the lattice has only one DF, ``| 0`` is
-the only valid choice.
+``f.out[x | 0]`` writes DF 0 at cell ``x``. The spatial coordinate
+is on the left of ``|`` and the DF selector is on the right. DF 0
+is the only individual index; ``| :`` selects the whole length-one
+array.
 
 The right-hand side is a plain integer literal ``0``.  After the
 implicit loop runs, every cell of ``f`` holds ``0``.

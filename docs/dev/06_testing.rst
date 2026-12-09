@@ -16,8 +16,8 @@ stage: ``lexing``, ``parsing``, ``ast_building``, ``symbols``,
 cases), ``gelb_snippets/`` and ``data/``.  :source:`gelb/tests/test_utils.py`
 holds the shared helpers and the minimal-program generators.
 :source:`gelb/conftest.py` regenerates the parser with
-``invoke_antlr4_tool()`` in ``pytest_sessionstart``, so a test run
-needs a Java runtime.
+``invoke_antlr4_tool()`` in ``pytest_sessionstart`` when pytest collects
+a path under ``gelb/``. Those runs need a JDK.
 
 Running the suite
 =================
@@ -38,17 +38,12 @@ Markers and options
 ===================
 
 - ``gpu`` is registered in ``[tool.pytest.ini_options]`` of
-  :source:`pyproject.toml` and marks the CUDA cases of the numeric
-  suite, :source:`gelb/tests/integration/test_real_width_contract.py`,
-  :source:`gelb/tests/integration/test_reproducibility.py`,
-  :source:`gelb/tests/integration/test_constant_coefficients.py`,
-  :source:`gelb/tests/integration/test_same_name_block_locals.py`,
-  :source:`gelb/tests/integration/test_simd_comparisons.py`,
-  :source:`gelb/tests/integration/test_literal_types.py`,
-  :source:`gelb/tests/integration/test_int_values_simd.py` and
-  :source:`gelb/tests/integration/test_function_calls.py`, which
-  also carry ``requires_gpu_cuda_cpp_compiler``; the smoke test's CUDA
-  case carries neither and skips through its own toolchain check.
+  :source:`pyproject.toml`. It marks CUDA cases in the numeric runtime
+  suite and in integration suites such as
+  :source:`gelb/tests/integration/test_midware.py`,
+  :source:`gelb/tests/integration/test_math_library_accuracy.py` and
+  :source:`gelb/tests/integration/test_simd_vector_body.py`. Toolchain
+  checks are separate. The opt-in smoke suite checks CUDA itself.
 - ``smoke`` is registered in
   :source:`gelb/tests/integration/conftest.py`, which also adds
   ``--run-smoke``, ``--smoke-iters`` (default 10) and
@@ -110,7 +105,7 @@ What CI runs
 :source:`.github/workflows/release-health.yml` runs on every push to
 ``main``, on every ``v*`` tag and on every pull request (a new push to a
 pull-request branch cancels the run of the previous one), on
-``ubuntu-latest``.  Every job starts with the composite action
+``ubuntu-latest``. The Python jobs start with the composite action
 :source:`.github/actions/setup/action.yml`: Python 3.12, ``uv`` with its
 cache, ``g++``, ``gfortran``, ``libnetcdf-dev``, ``libnetcdff-dev`` and
 the GL libraries the viewer tests load, the ANTLR jar from the Actions
@@ -137,6 +132,9 @@ cache, then ``uv sync --all-extras``.  The jobs run on separate runners:
   integration files
   listed in the workflow, grouped so that the files whose cases each
   build and run a program share no runner with the quick ones.
+- *vscode-extension*: Node.js 22 with an npm cache, followed by
+  ``npm ci``, ``npm run compile``, ``npm test`` and packaging the
+  VS Code extension as a VSIX with ``@vscode/vsce``.
 
 The six integration jobs run with ``pytest-xdist`` (``-n auto``, one
 worker per core of the runner), and every pytest job passes

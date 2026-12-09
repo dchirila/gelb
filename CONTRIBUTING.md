@@ -49,8 +49,8 @@ covers the language itself.
 
 ## Tests
 
-- `uv run pytest` runs the unit and integration suites. Backend tests
-  skip themselves when the matching compiler or NetCDF library is
+- `uv run pytest` runs the unit, integration, and numeric suites.
+  Backend tests skip themselves when the matching compiler or NetCDF library is
   missing; `uv run pytest -rs` shows the reasons.
 - Backend work must keep the emitted code byte-identical unless the
   change is intentional and explained:
