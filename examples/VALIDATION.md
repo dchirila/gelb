@@ -63,7 +63,8 @@ uniform along the periodic x axis) and NY up to 128.
 
 Per Zou & He (1997) and Guo & Shu (2013) §2.2.2, Zou-He pins the
 no-slip surface **at the boundary node** instead of midway between
-the wall and fluid nodes as full-way bounce-back does.  The implementation reconstructs the unknown DFs from the
+the wall and fluid nodes as full-way bounce-back does.  The implementation
+reconstructs the unknown DFs from the
 post-streaming knowns and **then applies collision** on the
 boundary cell with the same relaxation operator as the bulk — the
 boundary nodes must collide just like the bulk nodes to deliver
@@ -241,7 +242,8 @@ algorithmic correctness:
    not grow.
 
 The IC seeding (localized delta `T_HOT/1e5` at `(NX/2, 2)` plus
-uniform noise floor `T_HOT/1e8`) matches the Fortran reference. The delta is emitted via the bool-to-real cast
+uniform noise floor `T_HOT/1e8`) matches the Fortran reference. The delta is
+emitted via the bool-to-real cast
 pattern `DELTA_PERTURB * real(x == X_P && y == Y_P)`, which lowers
 to `merge(1, 0, ...)` in Fortran.
 

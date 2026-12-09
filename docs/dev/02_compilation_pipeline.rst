@@ -22,7 +22,8 @@ The frontend passes are wrapped by the functions of
 :source:`gelb/frontend/stage1_frontend.py` and the midware checks by
 those of :source:`gelb/midware/stage2_midware.py`;
 ``apply_constant_overrides``, ``sequence_draws``, ``inline_functions``,
-``hoist_intrinsic_args``, ``check_stage1``, ``check_stage2``, the three rewrites and ``resolve_geometry``
+``hoist_intrinsic_args``, ``check_stage1``, ``check_stage2``, the three
+rewrites and ``resolve_geometry``
 are imported straight from their own modules (the two runs after
 inlining are ``fold_constants`` and ``validate_division_by_zero``
 again).  The module behind each

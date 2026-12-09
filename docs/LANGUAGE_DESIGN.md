@@ -1,8 +1,12 @@
 # GeLB Language Design Decisions
 
-This document captures important design decisions made during the development of the GeLB language. Understanding these decisions helps contributors and users comprehend why certain features work the way they do.
+This document captures important design decisions made during the
+development of the GeLB language. Understanding these decisions helps
+contributors and users comprehend why certain features work the way they do.
 
-Many of these decisions represent changes from the original GeLB specification in the PhD thesis. For historical context and rationale, see the relevant sections below.
+Many of these decisions represent changes from the original GeLB
+specification in the PhD thesis. For historical context and rationale, see
+the relevant sections below.
 
 ## Guiding Principle: Familiarity Without Baggage
 
@@ -33,8 +37,10 @@ behavior implicit in implementation details.
 - This makes the code structure clearer and more predictable
 
 **Where to define constants instead**:
-- **Global constants**: In the `global_constants` block (accessible throughout the program)
-- **Local constants**: Inside `initializer`, `dynamic`, `gauge`, or `function` blocks (scoped to that block)
+- **Global constants**: In the `global_constants` block (accessible
+  throughout the program)
+- **Local constants**: Inside `initializer`, `dynamic`, `gauge`, or
+  `function` blocks (scoped to that block)
 
 **Example**:
 ```gelb
@@ -58,10 +64,12 @@ lattices {
 
 ### Square brackets vs angle brackets
 
-**Decision**: Array types use square brackets `array[type, shape]` instead of angle brackets `array<type, shape>`.
+**Decision**: Array types use square brackets `array[type, shape]` instead
+of angle brackets `array<type, shape>`.
 
 **Rationale**: 
-- The angle bracket syntax conflicted with the less-than operator `<` when comparison operators were added to the language
+- The angle bracket syntax conflicted with the less-than operator `<` when
+  comparison operators were added to the language
 - Square brackets are more commonly used for array declarations in other languages
 - This makes the parser unambiguous
 
@@ -133,7 +141,8 @@ is rejected with a type error.
 
 ### Strings not allowed in expressions
 
-**Decision**: String literals (`STRING_LITERAL`) are intentionally excluded from expressions.
+**Decision**: String literals (`STRING_LITERAL`) are intentionally excluded
+from expressions.
 
 **Rationale**:
 - Keeps the language simpler and more focused on numerical computations
@@ -156,13 +165,16 @@ simulation_description("2D Taylor-Green vortex simulation");
 
 ### Non-negative literals only
 
-**Decision**: The lexer only recognizes non-negative integer and real literals. Negative numbers are created using the unary minus operator.
+**Decision**: The lexer only recognizes non-negative integer and real
+literals. Negative numbers are created using the unary minus operator.
 
 **Rationale**:
-- **Avoids lexer ambiguity**: In expressions like `x-3`, it's clear this is `x minus 3`, not `x followed by -3`
+- **Avoids lexer ambiguity**: In expressions like `x-3`, it's clear this is
+  `x minus 3`, not `x followed by -3`
 - **Standard practice**: Used by C, Java, Python, and most other languages
 - **Simpler lexer**: No need for complex lookahead rules
-- **Consistent operator handling**: Unary minus works the same as other unary operators
+- **Consistent operator handling**: Unary minus works the same as other
+  unary operators
 
 **Implementation**:
 - Lexer tokens: `NON_NEGATIVE_REAL_LITERAL` and `NON_NEGATIVE_INT_LITERAL`
@@ -245,7 +257,8 @@ Fortran uses `associate` for a non-literal RHS or when a later literal
 element reads an earlier target. Highway and CUDA lower the RHS to a
 local array before the scalar stores.
 
-Arrays and array literals have at most two dimensions. Numeric literals use the common type of all
+Arrays and array literals have at most two dimensions. Numeric literals use
+the common type of all
 their elements, regardless of order. A length-one vector used as an
 element contributes its scalar value. Convert explicitly to combine
 boolean and numeric values in a literal.
@@ -263,7 +276,8 @@ boolean and numeric values in a literal.
 
 **Result**: 
 - Files are called "GeLB programs" stored in "GeLB files" with `.gelb` extension
-- The name is "GeLB" throughout the language, its files and its documentation; "GD" does not appear
+- The name is "GeLB" throughout the language, its files and its
+  documentation; "GD" does not appear
 
 ### Simulation name from filename
 
@@ -287,7 +301,8 @@ boolean and numeric values in a literal.
 - Simplifies the compiler
 - Users have one less thing to worry about
 
-**Future consideration**: Warn users if they're using an older compiler version that might not support newer features.
+**Future consideration**: Warn users if they're using an older compiler
+version that might not support newer features.
 
 ## Geometry and Node Selection
 
@@ -439,9 +454,12 @@ all lattices belonging to that class in the same block.
 
 ### Lattice size and periodicity location
 
-**Original Design Decision (PhD thesis)**: Size and periodicity were to be specified in the `geometry` block using `set_grid_size` and `set_grid_periodicity` statements.
+**Original Design Decision (PhD thesis)**: Size and periodicity were to be
+specified in the `geometry` block using `set_grid_size` and
+`set_grid_periodicity` statements.
 
-**Current Implementation**: Size and periodicity are specified during lattice instantiation (in `lattices` block), not in `geometry` block.
+**Current Implementation**: Size and periodicity are specified during
+lattice instantiation (in `lattices` block), not in `geometry` block.
 
 **New Syntax**:
 ```gelb
@@ -470,11 +488,16 @@ geometry {
 ```
 
 **Rationale for the change**:
-- **Logical cohesion**: Grid size and periodicity are inherent properties of the lattice structure, not the geometry
-- **Self-contained lattice definitions**: All lattice properties (dimensions, velocities, data types, size, periodicity) in one place
-- **Better separation of concerns**: Geometry block focuses solely on node class assignment
-- **Cleaner dependency flow**: Nx, Ny, Nz are derived from lattice definitions, not geometry
-- **Consistency**: Aligns with the principle that each block has a single, well-defined purpose
+- **Logical cohesion**: Grid size and periodicity are inherent properties of
+  the lattice structure, not the geometry
+- **Self-contained lattice definitions**: All lattice properties
+  (dimensions, velocities, data types, size, periodicity) in one place
+- **Better separation of concerns**: Geometry block focuses solely on node
+  class assignment
+- **Cleaner dependency flow**: Nx, Ny, Nz are derived from lattice
+  definitions, not geometry
+- **Consistency**: Aligns with the principle that each block has a single,
+  well-defined purpose
 
 **Migration notes**:
 - This is a breaking change from the older PhD-thesis syntax
@@ -819,7 +842,11 @@ const array[int, {2, 2}] I = {{1, 0}, {0, 1}};
 
 ### Block naming consistency
 
-**Current state**: Every block's grammar rule carries the `_block` suffix (`global_constants_block`, `lattices_block`, `function_block`, `initializer_block`, `dynamic_block`, `gauge_block`, `node_classes_block`, `geometry_block`); the keyword a program writes is the name without the suffix.
+**Current state**: Every block's grammar rule carries the `_block` suffix
+(`global_constants_block`, `lattices_block`, `function_block`,
+`initializer_block`, `dynamic_block`, `gauge_block`, `node_classes_block`,
+`geometry_block`); the keyword a program writes is the name without the
+suffix.
 
 ## Block order flexibility
 
@@ -836,7 +863,8 @@ const array[int, {2, 2}] I = {{1, 0}, {0, 1}};
 
 ### Operator precedence
 
-**Decision**: Follow standard operator precedence from mainstream programming languages.
+**Decision**: Follow standard operator precedence from mainstream
+programming languages.
 
 **Precedence order** (highest to lowest):
 1. Parentheses, literals, identifiers, array/lattice selections
@@ -895,4 +923,5 @@ their operator element by element.
 
 ---
 
-*This document will be updated as new design decisions are made or existing ones are clarified.*
+*This document will be updated as new design decisions are made or existing
+ones are clarified.*

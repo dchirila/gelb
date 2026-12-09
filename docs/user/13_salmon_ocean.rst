@@ -114,9 +114,19 @@ pressure contribution :math:`\tfrac{1}{2} g' h^2 \delta_{\alpha\beta}`
 of Salmon (1999) Eqs. (3.13)–(3.15) while satisfying three moment
 constraints:
 
-- **Zeroth moment:** :math:`\sum_{i=0}^8 \text{P\_COEF}_i = -\tfrac{5}{6} + 4(\tfrac{1}{6}) + 4(\tfrac{1}{24}) = 0`, so mass conservation :math:`\sum_i f_i^\mathrm{eq} = h` is preserved exactly.
-- **First moment:** :math:`\sum_{i=0}^8 \mathbf{c}_i \, \text{P\_COEF}_i = \mathbf{0}` by lattice symmetry, so :math:`\sum_i \mathbf{c}_i f_i^\mathrm{eq} = h \mathbf{u}`.
-- **Second moment:** since :math:`\text{P\_COEF}_i = \tfrac{3}{2} w_i` for :math:`i = 1 \ldots 8`, :math:`\sum_{i=0}^8 c_{i\alpha} c_{i\beta} \, \text{P\_COEF}_i (g' h^2) = \tfrac{3}{2} c_s^2 g' h^2 \delta_{\alpha\beta} = \tfrac{1}{2} g' h^2 \delta_{\alpha\beta}`, whose divergence supplies the shallow-water hydrostatic pressure force :math:`-\nabla(\tfrac{1}{2} g' h^2) = -g' h \nabla h`.
+- **Zeroth moment:**
+  :math:`\sum_{i=0}^8 \text{P\_COEF}_i = -\tfrac{5}{6} + 4(\tfrac{1}{6}) + 4(\tfrac{1}{24}) = 0`,
+  so mass conservation :math:`\sum_i f_i^\mathrm{eq} = h` is preserved
+  exactly.
+- **First moment:**
+  :math:`\sum_{i=0}^8 \mathbf{c}_i \, \text{P\_COEF}_i = \mathbf{0}` by
+  lattice symmetry, so
+  :math:`\sum_i \mathbf{c}_i f_i^\mathrm{eq} = h \mathbf{u}`.
+- **Second moment:** since :math:`\text{P\_COEF}_i = \tfrac{3}{2} w_i` for
+  :math:`i = 1 \ldots 8`,
+  :math:`\sum_{i=0}^8 c_{i\alpha} c_{i\beta} \, \text{P\_COEF}_i (g' h^2) = \tfrac{3}{2} c_s^2 g' h^2 \delta_{\alpha\beta} = \tfrac{1}{2} g' h^2 \delta_{\alpha\beta}`,
+  whose divergence supplies the shallow-water hydrostatic pressure force
+  :math:`-\nabla(\tfrac{1}{2} g' h^2) = -g' h \nabla h`.
 
 The bulk dynamic — Coriolis + wind + MRT
 -----------------------------------------

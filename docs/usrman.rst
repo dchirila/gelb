@@ -38,7 +38,8 @@ chapter to the relevant sections of Krüger et al. and Mohamad (2nd ed.).
    All tutorial figures are reproducible from scratch by running
    ``python scripts/gen_tutorial_figures.py`` from the repository
    root, and the VS Code screenshots by
-   ``node scripts/gen_vscode_screenshots.mjs`` (Linux, under ``xvfb``).  Committed figures under ``docs/user/figures/`` come with a
+   ``node scripts/gen_vscode_screenshots.mjs`` (Linux, under ``xvfb``).
+   Committed figures under ``docs/user/figures/`` come with a
    ``MANIFEST.txt`` recording the git commit they were rendered at.
 
 **Acknowledgements.**  GeLB grew out of research supervised by Gerrit

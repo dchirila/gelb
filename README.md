@@ -12,18 +12,23 @@
 
 # GeLB: Generic Lattice Boltzmann Framework
 
-GeLB is a domain-specific programming language (DSL) and compiler framework for creating high-performance numerical simulations based on the Lattice Boltzmann Method (LBM) and finite differences (FD).
+GeLB is a domain-specific programming language (DSL) and compiler framework
+for creating high-performance numerical simulations based on the Lattice
+Boltzmann Method (LBM) and finite differences (FD).
 
 ## Try it in the browser
 
-These Google Colab notebooks install GeLB 1.0.0 and run complete simulations, with nothing to install locally. Click a picture or a badge to open one.
+These Google Colab notebooks install GeLB 1.0.0 and run complete
+simulations, with nothing to install locally. Click a picture or a badge to
+open one.
 
 | Preview | Getting started |
 |:---:|:---|
 | <a href="https://colab.research.google.com/github/dchirila/gelb/blob/main/colab/gelb_intro_2d.ipynb"><img src="docs/figs/colab/colab_taylor_green.png" width="180" alt="Taylor–Green vortex velocity field"></a> | **Taylor–Green vortex, 2-D**<br>Write, compile and run a 70-line program; check it against the analytical energy decay.<br>CPU · about 2 min<br>[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dchirila/gelb/blob/main/colab/gelb_intro_2d.ipynb) |
 | <a href="https://colab.research.google.com/github/dchirila/gelb/blob/main/colab/gelb_gpu_3d.ipynb"><img src="docs/figs/colab/colab_rb_3d.png" width="180" alt="3-D Rayleigh–Bénard convection, temperature cross-section"></a> | **Rayleigh–Bénard convection, 3-D**<br>Coupled D3Q19 and D3Q7 lattices with MRT collision, compiled to CUDA.<br>T4 GPU · a few min<br>[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dchirila/gelb/blob/main/colab/gelb_gpu_3d.ipynb) |
 
-The SoftwareX paper's Section 3 ("Illustrative examples"), run with the programs in [examples/softwarex-2026-paper/](examples/softwarex-2026-paper/):
+The SoftwareX paper's Section 3 ("Illustrative examples"), run with the
+programs in [examples/softwarex-2026-paper/](examples/softwarex-2026-paper/):
 
 | Preview | Reproduce the paper |
 |:---:|:---|
@@ -34,12 +39,18 @@ The SoftwareX paper's Section 3 ("Illustrative examples"), run with the programs
 ## Features
 
 - **Easy to learn**: Intuitive syntax designed for LBM researchers and practitioners
-- **Compile-time validation**: Built-in correctness checks prevent common LBM implementation bugs
-- **High performance**: Automatic optimization and parallelization (portable-SIMD CPU and CUDA GPU backends)
+- **Compile-time validation**: Built-in correctness checks prevent common
+  LBM implementation bugs
+- **High performance**: Automatic optimization and parallelization
+  (portable-SIMD CPU and CUDA GPU backends)
 - **Type safety**: Advanced type system with compile-time range validation
 - **Extensible**: Open-source framework with clean architecture
-- **Multiple backends**: serial CPU Fortran (educational reference), portable-SIMD C++ via Google Highway (`cpu_highway`, OpenMP-parallel), and GPU CUDA C++ (`gpu_cuda_cpp`, nvcc)
-- **NetCDF-4 output**: View all gauge types in gelb-view. View 3-D volumes with a time slider in ParaView when the gauge fields are floating-point or 32-bit integers.
+- **Multiple backends**: serial CPU Fortran (educational reference),
+  portable-SIMD C++ via Google Highway (`cpu_highway`, OpenMP-parallel), and
+  GPU CUDA C++ (`gpu_cuda_cpp`, nvcc)
+- **NetCDF-4 output**: View all gauge types in gelb-view. View 3-D volumes
+  with a time slider in ParaView when the gauge fields are floating-point or
+  32-bit integers.
 - **IDE Support**: VSCode extension with syntax highlighting and code snippets
 
 ## Core Concepts
@@ -64,7 +75,8 @@ GeLB is a **hybrid language** combining:
 
 Key design principles:
 - **Pure functions only**: No side effects for predictable parallelization
-- **No traditional control flow**: No if/while/switch statements - use intrinsic functions and node classes instead
+- **No traditional control flow**: No if/while/switch statements - use
+  intrinsic functions and node classes instead
 - **No print statements**: All output through Gauges for consistency
 - **Automatic parallelization**: Users don't specify parallelization details
 
@@ -77,7 +89,10 @@ Key design principles:
 - Hierarchical symbol tables with scoping
 - Compile-time constant folding and validation
 - Range resolution and validation
-- Rich set of intrinsic functions: math (`sin`, `cos`, `exp`, `log`, `sqrt`, `abs`, `min`, `max`, `mod`, `atan2`, `tan`, `tanh`), array (`sum`, `dot_prod`, `matmul`, `transpose`, `inverse`, `determinant`), LBM-specific (`upstream_dfs`, `bounce_back_dfs`), and `random`
+- Rich set of intrinsic functions: math (`sin`, `cos`, `exp`, `log`, `sqrt`,
+  `abs`, `min`, `max`, `mod`, `atan2`, `tan`, `tanh`), array (`sum`,
+  `dot_prod`, `matmul`, `transpose`, `inverse`, `determinant`), LBM-specific
+  (`upstream_dfs`, `bounce_back_dfs`), and `random`
 
 ### Midware
 - AST optimization passes
@@ -86,12 +101,26 @@ Key design principles:
 - AST validation for backend consumption
 
 ### Backends
-- **CPU Serial Fortran** (`cpu_fortran_serial`, gfortran): single-threaded reference implementation; 1D/2D/3D grids, multi-node-class geometry, periodic BCs, bounce-back walls, NetCDF + stdout output, automatic MLUPS measurement
-- **CPU Portable SIMD** (`cpu_highway`, default; g++ + Google Highway + OpenMP): cross-platform vectorized backend (x86 AVX-512 / AVX2 / SSE; ARM NEON), the multi-threaded performance backend
-- **GPU CUDA C++** (`gpu_cuda_cpp`, nvcc): CUDA backend for NVIDIA GPUs with device kernels, device-side node-class maps, multi-lattice examples, cuRAND support for `random()`, SoA layout, and optional captured `cudaGraph_t` execution.
-- **Explicit-width FP types**: `real32` / `real64`, with every operation rounded to its type; bare real literals are `real` (binary64), and single-precision literals are written as explicit casts such as `real32(1.0)` or as `real32` constants
-- **CLI constant overrides**: `-D NAME=VALUE` to override scalar `global_constants` without editing source
-- **User-defined functions**: pure functions with one or more named outputs (`function F(real z) -> (real y)`), multi-output calls by destructuring assignment; every call is inlined at compile time
+- **CPU Serial Fortran** (`cpu_fortran_serial`, gfortran): single-threaded
+  reference implementation; 1D/2D/3D grids, multi-node-class geometry,
+  periodic BCs, bounce-back walls, NetCDF + stdout output, automatic MLUPS
+  measurement
+- **CPU Portable SIMD** (`cpu_highway`, default; g++ + Google Highway +
+  OpenMP): cross-platform vectorized backend (x86 AVX-512 / AVX2 / SSE; ARM
+  NEON), the multi-threaded performance backend
+- **GPU CUDA C++** (`gpu_cuda_cpp`, nvcc): CUDA backend for NVIDIA GPUs with
+  device kernels, device-side node-class maps, multi-lattice examples,
+  cuRAND support for `random()`, SoA layout, and optional captured
+  `cudaGraph_t` execution.
+- **Explicit-width FP types**: `real32` / `real64`, with every operation
+  rounded to its type; bare real literals are `real` (binary64), and
+  single-precision literals are written as explicit casts such as
+  `real32(1.0)` or as `real32` constants
+- **CLI constant overrides**: `-D NAME=VALUE` to override scalar
+  `global_constants` without editing source
+- **User-defined functions**: pure functions with one or more named outputs
+  (`function F(real z) -> (real y)`), multi-output calls by destructuring
+  assignment; every call is inlined at compile time
 
 ## Installation
 
@@ -276,7 +305,10 @@ GeLB intentionally restricts certain features to enable automatic parallelizatio
 - **No user-defined types**: Built-in types only (int, real, bool)
 
 ### Programming model
-- **Intrinsic functions**: `sum`, `dot_prod`, `matmul`, `transpose`, `inverse`, `determinant`, `upstream_dfs`, `bounce_back_dfs`, `random`, `sin`, `cos`, `tan`, `tanh`, `sqrt`, `exp`, `log`, `abs`, `min`, `max`, `mod`, `atan2`
+- **Intrinsic functions**: `sum`, `dot_prod`, `matmul`, `transpose`,
+  `inverse`, `determinant`, `upstream_dfs`, `bounce_back_dfs`, `random`,
+  `sin`, `cos`, `tan`, `tanh`, `sqrt`, `exp`, `log`, `abs`, `min`, `max`,
+  `mod`, `atan2`
 - **Node classes**: Different behavior for different spatial regions
 - **Pure functions**: Mathematical functions without side effects
 - **Compile-time computation**: Constants and ranges resolved at compile time
@@ -299,16 +331,24 @@ The following are reserved and cannot be used as identifiers:
 - Geometry statements: `border`
 - Lattice access: `in`, `out`
 - Constants: `const`, `true`, `false`
-- Intrinsic functions: `sum`, `dot_prod`, `matmul`, `transpose`, `inverse`, `upstream_dfs`, `bounce_back_dfs`, `random`, `sin`, `cos`, `tan`, `tanh`, `sqrt`, `exp`, `log`, `abs`, `min`, `max`, `mod`, `atan2`, `determinant`
+- Intrinsic functions: `sum`, `dot_prod`, `matmul`, `transpose`, `inverse`,
+  `upstream_dfs`, `bounce_back_dfs`, `random`, `sin`, `cos`, `tan`, `tanh`,
+  `sqrt`, `exp`, `log`, `abs`, `min`, `max`, `mod`, `atan2`, `determinant`
 - Reserved for future use: `enter`, `leave`, `reduce`, `reduction`,
   `update`, `global_variables`, `transition` and `zone`.
 
 ## Documentation
 
-- [GeLB User Tutorial](docs/pdf/GeLB_User_Tutorial.pdf) (PDF): from installation to a reduced-gravity ocean model, with a boundary-condition cookbook, a validation chapter and the numerical-semantics contract; the sources are in [docs/user/](docs/user/).
-- [Language design decisions](docs/LANGUAGE_DESIGN.md): why the language works the way it does.
+- [GeLB User Tutorial](docs/pdf/GeLB_User_Tutorial.pdf) (PDF): from
+  installation to a reduced-gravity ocean model, with a boundary-condition
+  cookbook, a validation chapter and the numerical-semantics contract; the
+  sources are in [docs/user/](docs/user/).
+- [Language design decisions](docs/LANGUAGE_DESIGN.md): why the language
+  works the way it does.
 - [Examples](examples/) and their [analytical validation](examples/VALIDATION.md).
-- [Developer manual](docs/pdf/GeLB_Developer_Manual.pdf) (PDF): the compiler's structure, for contributors; the sources are in [docs/dev/](docs/dev/).
+- [Developer manual](docs/pdf/GeLB_Developer_Manual.pdf) (PDF): the
+  compiler's structure, for contributors; the sources are in
+  [docs/dev/](docs/dev/).
 
 ## Contributing
 
@@ -321,7 +361,8 @@ collected in [CONTRIBUTING.md](CONTRIBUTING.md).
 1. **Make changes to grammar**: Edit `.g4` files
 2. **Regenerate parser**: `./scripts/regenerate_antlr.sh`
 3. **Run tests**: `uv run pytest`
-4. **Build the manual**: `uv run sphinx-build -b html -W --keep-going docs docs/_build/html`
+4. **Build the manual**:
+   `uv run sphinx-build -b html -W --keep-going docs docs/_build/html`
 
 ## Roadmap
 
@@ -368,11 +409,15 @@ The commands write `GeLB_User_Tutorial.pdf` and
 ## License
 
 This project is licensed under the Mozilla Public License 2.0 (MPL-2.0).
-See the [LICENSE](https://github.com/dchirila/gelb/blob/main/LICENSE) file for details.
+See the [LICENSE](https://github.com/dchirila/gelb/blob/main/LICENSE) file
+for details.
 
 ## Authors and Acknowledgments
 
-GeLB was created to make LBM simulations more accessible and productive for researchers. The framework represents years of experience with lattice Boltzmann implementations and lessons learned from the challenges of high-performance computing.
+GeLB was created to make LBM simulations more accessible and productive for
+researchers. The framework represents years of experience with lattice
+Boltzmann implementations and lessons learned from the challenges of
+high-performance computing.
 
 GeLB is written and maintained by Dragos-Bogdan Chirila.
 
@@ -388,7 +433,8 @@ always with a human at the helm.
 ### About this history
 
 The commits up to 8 August 2025 are the author's original development
-history, kept unchanged. The commits after that, up to 18 October 2026, are a condensed timeline:
+history, kept unchanged. The commits after that, up to 18 October 2026, are
+a condensed timeline:
 each one gathers the work on one area into a single milestone, dated near
 the time that work was done, with its files in their released form. They
 show how GeLB grew rather than record every change, so bisecting or
