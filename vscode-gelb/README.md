@@ -188,9 +188,8 @@ The script builds the extension and copies what VS Code needs (without
 `node_modules`, `src/` and `test/`) into `~/.vscode/extensions` on macOS
 and Linux; `--extensions-dir DIR` targets another folder, `--check`
 compares the installed and the source versions. Reload VS Code afterwards
-(*Developer: Reload Window* in the Command Palette). On Windows, run
-`npm ci && npm run compile` in `vscode-gelb/` and copy the folder, without
-`node_modules`, into `%USERPROFILE%\.vscode\extensions\`.
+(*Developer: Reload Window* in the Command Palette). On Windows (with GeLB
+under WSL), install the extension from a `.vsix` package (below).
 
 ### From a VSIX package
 
