@@ -85,6 +85,97 @@ solid interior contribute zero.
    upward slot 2. At the next update the fluid pulls slot 2 from the
    wall. The outward link at the domain edge uses a wall self-read.
 
+Boundary interactions: periodic seams, corners, and obstacles
+-------------------------------------------------------------
+
+The compiler expands ``bounce_back_dfs`` into one ``f.in[...]`` read per
+slot. The reads use the current cell, the velocity set and the input
+buffer. Any geometry can express those same reads explicitly and get
+bit-for-bit identical populations.
+
+For slot ``i``, add ``E[i]`` to the current coordinates. On each periodic
+axis, wrap the sum modulo the grid size. On a non-periodic axis of size
+``N``, the sum must satisfy ``0 <= coord + E[i] < N``. If any non-periodic
+axis fails this check, keep **all** coordinates at the current cell and
+read ``opp(i)`` there, even on a mixed-periodicity grid.
+
+In a D2Q9 channel with ``{true, false}``, consider wall cell ``(0, 0)``.
+Slot 6 points inward with velocity ``(-1, +1)``, so its read wraps in
+``x`` to slot 8 at ``(Nx - 1, 1)``. Slot 7 points outward with velocity
+``(-1, -1)``, so it reads slot 5 at ``(0, 0)``, skipping the wall across
+the seam at ``(Nx - 1, 0)``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 29 71
+
+   * - Wall location
+     - D2Q9 reads
+   * - Periodic seam at ``(0, 0)``, ``{true, false}``
+     - Inward slot 6 reads slot 8 at ``(Nx - 1, 1)``. Along-wall slot 3
+       reads slot 1 at ``(Nx - 1, 0)``. Outward slot 7 reads slot 5 at
+       ``(0, 0)``.
+   * - Straight wall at ``y = 0``, away from corners
+     - Slots 4, 7 and 8 read ``f.in[x, y | opp(i)]``. The other moving
+       slots read neighbours, and slot 0 stays local.
+   * - Closed-box corner at ``(0, 0)``, ``{false, false}``
+     - Slots 3, 6 and 7 leave ``x``, and slots 4, 7 and 8 leave ``y``.
+       These five slots read ``opp(i)`` at ``(0, 0)``. Slots 1, 2 and
+       5 read neighbours, and slot 0 stays local.
+   * - Interior obstacle wall
+     - Each link stays in the grid or wraps on a periodic axis.
+       Fluid-facing links read fluid cells. Links into an unchanged
+       ``SOLID() masked`` interior read zero. One class covers all faces
+       and corners of the layer painted by ``border(SOLID) = WALL``.
+
+The southwest corner of a closed box expands to these nine reads:
+
+.. code-block:: gelb
+
+    dynamic CornerSW {
+        f.out[x, y | 0] = f.in[x, y | 0];         // rest
+        f.out[x, y | 1] = f.in[x + 1, y | 3];     // east neighbour
+        f.out[x, y | 2] = f.in[x, y + 1 | 4];     // north neighbour
+        f.out[x, y | 3] = f.in[x, y | 1];         // clamped
+        f.out[x, y | 4] = f.in[x, y | 2];         // clamped
+        f.out[x, y | 5] = f.in[x + 1, y + 1 | 7]; // northeast fluid
+        f.out[x, y | 6] = f.in[x, y | 8];         // clamped
+        f.out[x, y | 7] = f.in[x, y | 5];         // clamped
+        f.out[x, y | 8] = f.in[x, y | 6];         // clamped
+    }
+
+``Bottom`` and ``Top`` in the explicit program below only need separate
+rules for the two non-periodic ``y`` faces. Explicit rules partition
+wall cells by which non-periodic domain faces they touch. This takes
+one class for an interior obstacle, two for a periodic channel, eight
+for a closed 2-D box (four faces and four corners), and 26 for a
+closed 3-D box (six faces, twelve edges and eight corners). A single
+``bounce_back_dfs`` assignment covers all these stationary wall cells.
+
+.. figure:: figures/20_bounce_back_boundaries.*
+   :align: center
+   :width: 98%
+   :alt: Three D2Q9 diagrams showing a seam wrap and self-read, the five
+         clamped directions at a box corner, and a wall reading zero
+         from a masked interior.
+
+   The numbers in the corner panel label the corner's own slots.
+   Dashed cells at the southwest corner mark links that read the corner
+   cell itself. At an interior obstacle, a link into the masked solid
+   reads zero from that neighbour.
+
+At a straight outer wall, fluid cells pull only the slots pointing into
+the fluid. Outward slots retain deterministic self-reads and tangential
+slots swap values between neighbouring wall cells. No fluid pull reads
+either. A wall gauge can observe both, so matching every read matters
+for bit-for-bit agreement at wall cells.
+
+For a moving wall, the same reads precede the momentum term in
+``bounce_back_dfs(...) + 6.0 * W * (EX * U_LID)``. Where a moving lid
+meets a side wall, the last geometry paint decides which class owns
+the corner cell.
+
+
 Where to use the calls
 ======================
 

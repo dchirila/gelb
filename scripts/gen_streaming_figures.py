@@ -109,6 +109,62 @@ def fullway_bounce_back():
     return fig
 
 
+def bounce_back_boundaries():
+    fig = plt.figure(figsize=(10.8, 3.7), facecolor="white")
+    limits = (-1.85, 1.85), (-.35, 3.55)
+    seam = panel(fig, (.015, .03, .31, .94), *limits)
+    corner = panel(fig, (.345, .03, .31, .94), *limits)
+    obstacle = panel(fig, (.675, .03, .31, .94), *limits)
+
+    label(seam, 0, 3.29, "Periodic seam", size=13, bold=True)
+    label(seam, -.73, 2.77, "x = Nx − 1", size=11)
+    label(seam, .73, 2.77, "x = 0", size=11)
+    for x in (-.73, .73):
+        cell(seam, x, 2.12, FLUID, size=.92)
+        cell(seam, x, 1.2, WALL, size=.92)
+    seam.plot([0, 0], [.72, 2.59], color=GRID, linestyle="--")
+    label(seam, -.91, 2.26, "8", color=DIAGONAL, bold=True, size=11)
+    label(seam, .91, 1.46, "6", color=DIAGONAL, bold=True, size=11)
+    arrow(seam, (-.79, 2.15), (.73, 1.49), DIAGONAL)
+    label(seam, .41, 1.11, "5", color=REFLECT, bold=True, size=11)
+    label(seam, 1.05, 1.11, "7", color=REFLECT, bold=True, size=11)
+    arrow(seam, (.52, 1.14), (.94, 1.14), REFLECT, curve=.51)
+    label(seam, 0, .38, "Slot 6 reads 8 across the seam", color=DIAGONAL, size=10)
+    label(seam, 0, .02, "Slot 7 reads 5 from the same cell", color=REFLECT, size=10)
+
+    label(corner, 0, 3.29, "Non-periodic corner", size=13, bold=True)
+    spacing, centre_y = .8, 1.83
+    for i, (dx, dy) in enumerate(VELOCITIES):
+        x, y = spacing * dx, centre_y + spacing * dy
+        if dx < 0 or dy < 0:
+            cell(corner, x, y, "white", size=spacing, linestyle="--")
+            label(corner, x, y, str(i), color=REFLECT, bold=True, size=11)
+        else:
+            color = FLUID if (dx, dy) == (1, 1) else WALL
+            cell(corner, x, y, color, size=spacing)
+            label(corner, x, y, str(i), color=PULL if i else INK, bold=True, size=11)
+    for i in (1, 2, 5):
+        dx, dy = VELOCITIES[i]
+        arrow(corner, (.64 * dx, centre_y + .64 * dy),
+              (.21 * dx, centre_y + .21 * dy))
+    label(corner, 0, .38, "Read neighbours for 1, 2, 5", color=PULL, size=10)
+    label(corner, 0, .02, "Read self for 3, 4, 6, 7, 8", color=REFLECT, size=10)
+
+    label(obstacle, 0, 3.29, "Interior obstacle", size=13, bold=True)
+    for x, color, name in ((-1, FLUID, "fluid"), (0, WALL, "wall"),
+                           (1, "#e5e8eb", "masked solid")):
+        cell(obstacle, x, 1.59, color)
+        label(obstacle, x, 2.4, name, size=11)
+    for x, slot, color in ((-1, "1", PULL), (-.24, "3", PULL),
+                            (.24, "1", DIAGONAL), (1, "3", DIAGONAL)):
+        label(obstacle, x, 1.39, slot, color=color, bold=True, size=11)
+    arrow(obstacle, (-1, 1.79), (-.24, 1.79))
+    arrow(obstacle, (1, 1.79), (.24, 1.79), DIAGONAL)
+    label(obstacle, 0, .38, "Fluid slot 1 supplies wall slot 3", color=PULL, size=10)
+    label(obstacle, 0, .02, "Solid slot 3 supplies zero to slot 1", color=DIAGONAL, size=10)
+    return fig
+
+
 def main():
     plt.rcParams.update({
         "font.family": "sans-serif",
@@ -118,7 +174,8 @@ def main():
         "svg.hashsalt": "gelb-streaming-figures",
     })
     for name, draw in (("20_pull_streaming", pull_streaming),
-                       ("20_fullway_bounce_back", fullway_bounce_back)):
+                       ("20_fullway_bounce_back", fullway_bounce_back),
+                       ("20_bounce_back_boundaries", bounce_back_boundaries)):
         fig = draw()
         svg = FIGURES / f"{name}.svg"
         fig.savefig(svg, metadata={"Date": None})
