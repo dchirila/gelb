@@ -2,7 +2,7 @@
   "name": "gelb-lang",
   "displayName": "GeLB Language Support",
   "description": "Syntax highlighting and language support for GeLB (Generic Lattice Boltzmann) files",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "publisher": "gelb-lang",
   "repository": {
     "type": "git",
@@ -220,7 +220,7 @@
       },
       {
         "view": "gelbDocs",
-        "contents": "$(book) [Reference Manual](https://gelb.readthedocs.io)\n$(home) [gelb-lang.org](https://gelb-lang.org)\n$(comment-discussion) [GitHub Discussions](https://github.com/dchirila/gelb/discussions)"
+        "contents": "$(book) [Reference Manual](https://gelb-lang.org/tutorial/)\n$(home) [gelb-lang.org](https://gelb-lang.org)\n$(comment-discussion) [GitHub Discussions](https://github.com/dchirila/gelb/discussions)"
       }
     ],
     "configuration": {
