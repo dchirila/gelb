@@ -2,7 +2,7 @@
 
 Thanks for your interest in GeLB. This page covers the day-to-day
 mechanics of working on the compiler; the
-[Language Tutorial](https://gelb-lang.org/tutorial)
+[Language Tutorial](https://gelb-lang.org/tutorial/)
 covers the language itself.
 
 ## Setting up

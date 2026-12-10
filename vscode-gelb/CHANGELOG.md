@@ -2,6 +2,13 @@
 
 All notable changes to the "GeLB Language Support" extension will be documented in this file.
 
+## [0.6.4] - 2026-12-11
+
+### Fixed
+- The sidebar *Reference Manual* link now points to
+  `https://gelb-lang.org/tutorial/` instead of the unused
+  `gelb.readthedocs.io` address.
+
 ## [0.6.3] - 2026-10-19
 
 ### Removed
