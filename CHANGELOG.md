@@ -122,6 +122,11 @@ uses a pure function call on a grid-size expression.
 - The packaged installers for macOS and Ubuntu that the 1.0.0 notes
   announced for 1.0.1 move to a later release; the source checkout plus
   the bootstrap script remains the supported install.
+- Clarify platform support in the README and tutorial: GeLB is developed
+  and tested on Linux and macOS; on Windows it should work under WSL using
+  the Linux instructions, while native Windows (`gelb-run` and the generated
+  C++ runtime) is not yet supported and is planned for a later release
+  alongside packaged installers.
 - **Python 3.11 or newer is required** (was 3.10). Python 3.10 reaches
   its end of life in October 2026, and the fixed releases of Pillow, which
   matplotlib uses, no longer support it.

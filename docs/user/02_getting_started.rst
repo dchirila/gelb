@@ -12,13 +12,13 @@ your work.
 Installation
 ============
 
-GeLB is developed on Linux and macOS; Windows is supported via
-PowerShell scripts but less exercised.  All dependencies are
-installed into a self-contained virtual environment by a single
-bootstrap script.  The supported install is a source checkout
-(``git clone``, then the bootstrap); packaged installers for macOS
-and Ubuntu, which install the same three commands without a
-checkout, are planned for a later release.
+GeLB is developed and tested on Linux and macOS.  On Windows, it should
+work under WSL using the Linux instructions below; native Windows
+(``gelb-run`` and the generated C++ runtime) is not yet supported and is
+planned for a later release alongside packaged installers.  All
+dependencies are installed into a self-contained virtual environment by a
+single bootstrap script.  The supported install is a source checkout
+(``git clone``, then the bootstrap).
 
 **Hard requirements** (the bootstrap script refuses to run without
 these):
@@ -59,10 +59,9 @@ Clone the repository and run the bootstrap script:
 
 .. code-block:: bash
 
-    git clone https://github.com/dchirila/gelb.git
+    git clone --recursive https://github.com/dchirila/gelb.git
     cd gelb
-    ./scripts/gelb_bootstrap.sh        # Linux / macOS
-    # .\scripts\gelb_bootstrap.ps1     # Windows
+    ./scripts/gelb_bootstrap.sh        # Linux, macOS, or WSL
 
 The script installs ``uv`` if it is not already on your system,
 creates a ``.venv/`` directory, and pins dependencies from

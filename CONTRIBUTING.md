@@ -7,9 +7,8 @@ covers the language itself.
 
 ## Setting up
 
-- `./scripts/gelb_bootstrap.sh` (Linux, macOS) or
-  `scripts\gelb_bootstrap.ps1` (Windows) creates the `uv` virtual
-  environment and installs the package with its `dev`, `docs`, and
+- `./scripts/gelb_bootstrap.sh` (Linux, macOS, or WSL) creates the `uv`
+  virtual environment and installs the package with its `dev`, `docs`, and
   `gui` extras. Equivalent by hand: `uv sync --all-extras`.
 - The bootstrap adds `.venv/bin` to your shell's PATH (one line in
   the shell's startup file, via `scripts/gelb-shell-setup`), so `gelbc`,
@@ -40,7 +39,7 @@ covers the language itself.
 ## Changing the grammar
 
 - Edit `gelb/antlr_part/grammars/GeLB.g4`, then run
-  `./scripts/regenerate_antlr.sh` (or `regenerate_antlr.ps1`). Do not
+  `./scripts/regenerate_antlr.sh`. Do not
   invoke ANTLR by hand from inside the grammars directory: it drops a
   `.antlr/` folder there that must never be committed.
 - A grammar change usually also touches the AST

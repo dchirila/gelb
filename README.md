@@ -125,13 +125,13 @@ Key design principles:
 ## Installation
 
 GeLB requires Python 3.11+. The supported install is a source checkout
-(`git clone`, then the bootstrap script below); packaged installers for
-macOS and Ubuntu, which install the same three commands without a
-checkout, are planned for a later release. The project uses standard
-`pyproject.toml` metadata, so a conventional virtual environment plus
-`pip install -e .` also works for development. GeLB is developed on
-Linux and macOS; Windows is supported through the PowerShell scripts
-but is less exercised.
+(`git clone`, then the bootstrap script below); packaged installers and
+native Windows support are planned for a later release. The project uses
+standard `pyproject.toml` metadata, so a conventional virtual environment
+plus `pip install -e .` also works for development. GeLB is developed and
+tested on Linux and macOS; on Windows, it should work under WSL using the
+Linux instructions, while native Windows (`gelb-run` and the generated C++
+runtime) is not yet supported.
 
 The native one-step runner (`gelb-run`) currently assumes a source
 checkout because it compiles generated Fortran/C++/CUDA code and uses the
@@ -144,7 +144,7 @@ The bootstrap script checks for these and refuses to run if any are missing:
 
 - **Hard**: Python ≥ 3.11, `git`, `curl`, an internet connection
 - **Soft** (warns if missing, but you'll need them later): a C compiler
-  (`gcc` on Linux, Xcode CLT on macOS, MSVC/MinGW on Windows), `gfortran`
+  (`gcc` on Linux, Xcode CLT on macOS), `gfortran`
   for the reference Fortran backend, and `g++` with OpenMP support for the
   default `cpu_highway` backend
 - **Optional**: a JDK — only needed by `./scripts/regenerate_antlr.sh`,
@@ -162,11 +162,8 @@ The bootstrap script checks for these and refuses to run if any are missing:
    git clone --recursive https://github.com/dchirila/gelb.git
    cd gelb
 
-   # On Unix/MacOS:
+   # Linux, macOS, or WSL:
    ./scripts/gelb_bootstrap.sh
-   
-   # On Windows:
-   .\scripts\gelb_bootstrap.ps1
    ```
 
 2. **Open a new terminal**. The bootstrap adds one PATH line to your
@@ -175,11 +172,7 @@ The bootstrap script checks for these and refuses to run if any are missing:
    activate the environment instead, or put `uv run` in front of each
    command (`uv run gelb-run ...`) from inside the checkout:
    ```bash
-   # On Unix/MacOS:
    source .venv/bin/activate
-   
-   # On Windows:
-   .\.venv\Scripts\activate
    ```
 
 3. **Install or synchronize dependencies**:
@@ -213,9 +206,9 @@ From the repository root, with Node.js and npm installed:
 The script builds the extension and copies it into `~/.vscode/extensions`
 (macOS and Linux). Then reload VS Code (*Developer: Reload Window* in the
 Command Palette) and open the repository folder: the extension finds
-`gelbc`, `gelb-run` and `gelb-view` in the checkout by itself. On Windows,
-build it with `cd vscode-gelb && npm ci && npm run compile` and copy the
-folder, without `node_modules`, into `%USERPROFILE%\.vscode\extensions\`.
+`gelbc`, `gelb-run` and `gelb-view` in the checkout by itself. On Windows
+(with GeLB under WSL), install the extension from a `.vsix` package via
+**Extensions → `...` → Install from VSIX...** in VS Code.
 
 The extension highlights the language, lists the compiler's errors in the
 Problems panel when you save, draws the geometry and stencils of a program,
