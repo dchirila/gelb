@@ -1,4 +1,5 @@
-![GitHub all releases](https://img.shields.io/github/downloads/dchirila/gelb/total?logo=GitHub&style=flat-square)
+[![Release](https://img.shields.io/github/v/release/dchirila/gelb?logo=github&style=flat-square)](https://github.com/dchirila/gelb/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/dchirila/gelb/release-health.yml?branch=main&label=CI&logo=githubactions&style=flat-square)](https://github.com/dchirila/gelb/actions/workflows/release-health.yml)
 [![Website](https://img.shields.io/website?logo=Read%20The%20Docs&style=flat-square&url=https%3A%2F%2Fgelb-lang.org)](https://gelb-lang.org)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-d97706?style=flat-square)](./LICENSE)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23592921-1682d4?style=flat-square)](https://doi.org/10.5281/zenodo.23592921)
