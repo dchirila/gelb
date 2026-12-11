@@ -450,9 +450,10 @@ uses a pure function call on a grid-size expression.
   3002399751580331}` gave 2^53 instead of 2^53 + 1. Every constant
   array now keeps its elements exactly, and an integer `dot_prod` is
   computed in its result's type, each element converted to it first,
-  with no fused multiply-add, as the Fortran backend did and chapter 19
-  says. A `dot_prod` whose coefficients are all -1 (`S * {1.0, 1.0,
-  1.0}` with `-D S=-1`) with a per-cell real array also failed to build
+  with no fused multiply-add, as the Fortran backend did and the
+  Numerical Semantics chapter says. A `dot_prod` whose coefficients are
+  all -1 (`S * {1.0, 1.0, 1.0}` with `-D S=-1`) with a per-cell real
+  array also failed to build
   on `cpu_highway` with the SoA and CBT layouts; it builds, and negates
   as the other paths do. No example's generated code changes.
 - **`gelb-run -n` and `-w` are validated.** `-w 0`, `-w 08` or a
