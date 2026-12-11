@@ -28,8 +28,9 @@ these):
 - ``curl`` (used to fetch ``uv``, which manages the Python environment)
 - An internet connection for the initial dependency download
 
-**Soft requirements** (not checked by the bootstrap; ``gelb-run``
-needs them for the backends you use):
+**Soft requirements** (``gelb_bootstrap.sh`` warns if ``gcc`` or
+``gfortran`` is missing, but continues; ``gelb-run`` needs the toolchain
+for whichever backend you use):
 
 .. list-table::
    :header-rows: 1
@@ -90,7 +91,7 @@ Optional components:
   in ``gelb/antlr_part/grammars/GeLB.g4`` and need to regenerate the
   ANTLR4 parser via ``./scripts/regenerate_antlr.sh``.  Day-to-day
   use does **not** need Java: the generated parser files already
-  come with the source checkout and with the installers.
+  come with the source checkout.
 - **CUDA toolkit (``nvcc``)** is needed for the GPU CUDA backend.
   See :doc:`16_performance_backends` for setup notes.
 
@@ -352,7 +353,7 @@ If you want to see the generated code, pass ``-k`` to keep it:
     # prints the path of the generated file, kept next to the binary
 
 ``gelb-run`` leaves ``ex0_int_vec_setto_one.cpp`` and the binary
-in the current directory.  The file is 122 lines of C++: the
+in the current directory.  The file is about 130 lines of C++: the
 lattice storage, the initializer loop, the gauge output, and the
 time loop that runs the dynamic.  You don't need to read it.  Throughout the
 rest of the tutorial we will mostly
@@ -407,8 +408,9 @@ and ``npm``):
 The script builds the extension and copies it into
 ``~/.vscode/extensions``.  Reload VS Code afterwards (*Developer:
 Reload Window* in the Command Palette, :kbd:`Ctrl+Shift+P`, or
-:kbd:`Cmd+Shift+P` on macOS).  The macOS installer offers to install
-the extension too.  Then open the repository folder (*File → Open
+:kbd:`Cmd+Shift+P` on macOS).  Prebuilt ``.vsix`` packages are also
+attached to the GitHub releases from 1.1.0 on (*Extensions → ``...`` →
+Install from VSIX…*).  Then open the repository folder (*File → Open
 Folder…*): the extension finds ``gelbc``, ``gelb-view`` and
 ``gelb-run`` in the checkout by itself, so there is nothing to
 configure.
