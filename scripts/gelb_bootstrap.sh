@@ -136,8 +136,13 @@ fi
 # Create new virtual environment and install dependencies
 echo "Creating virtual environment and installing dependencies..."
 cd "$ROOT_DIR"
-uv venv
-uv sync --all-extras
+# Pin Python <3.15 unless the caller explicitly set UV_PYTHON: uv.lock
+# ships binary wheels up to CPython 3.14, whereas newer interpreters
+# (such as Homebrew python3 3.15) would fall back to building SciPy
+# from source and fail without OpenBLAS.
+PYTHON_SPEC="${UV_PYTHON:->=3.11,<3.15}"
+uv venv --python "$PYTHON_SPEC"
+uv sync --python "$PYTHON_SPEC" --all-extras
 
 # Initialise submodules (third_party/highway).  A fresh ``git
 # clone`` does not pull these by default, and the cpu_highway
