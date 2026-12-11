@@ -4,10 +4,12 @@
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23592921-1682d4?style=flat-square)](https://doi.org/10.5281/zenodo.23592921)
 
 <p align="center">
-    <img
-    src="./docs/figs/gelb_logo.svg"
-    width="200"
-    alt="GeLB logo">
+    <a href="https://gelb-lang.org">
+        <img
+        src="./docs/figs/gelb_logo.svg"
+        width="200"
+        alt="GeLB logo">
+    </a>
 </p>
 
 # GeLB: Generic Lattice Boltzmann Framework
