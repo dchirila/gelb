@@ -9,6 +9,8 @@ versions follow upstream end of life and can change in any release.
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-11
+
 ### Changed results in shipped examples
 
 Compared with v1.0.0:
@@ -69,6 +71,9 @@ uses a pure function call on a grid-size expression.
 - `gelbc --visualize-ast --ast-stage c_lowering` shows the C-family lowered
   AST before Highway and CUDA code generation.
 - `gelbc --version`.
+- VS Code extension 0.6.4: point the sidebar *Reference Manual* link to
+  `https://gelb-lang.org/tutorial/` and attach a prebuilt `.vsix` package
+  to the GitHub release.
 - Two geometry-lint warnings: a node class with no cells, and a paint
   range that runs backwards (`nodes[40:30, :]`, which paints nothing).
 

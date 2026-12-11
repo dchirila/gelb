@@ -44,7 +44,7 @@ lexers["gelb"] = GelbLexer(startinline=True)
 project = {config.project_name!r}
 copyright = '2007-%Y, Dragos-Bogdan Chirila'
 author = 'Dragos-Bogdan Chirila'
-release = '1.0'
+release = '1.1'
 
 # General configuration
 extensions = []

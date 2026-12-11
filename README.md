@@ -1,7 +1,7 @@
 ![GitHub all releases](https://img.shields.io/github/downloads/dchirila/gelb/total?logo=GitHub&style=flat-square)
 [![Website](https://img.shields.io/website?logo=Read%20The%20Docs&style=flat-square&url=https%3A%2F%2Fgelb-lang.org)](https://gelb-lang.org)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-d97706?style=flat-square)](./LICENSE)
-[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23592922-1682d4?style=flat-square)](https://doi.org/10.5281/zenodo.23592922)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23592921-1682d4?style=flat-square)](https://doi.org/10.5281/zenodo.23592921)
 
 <p align="center">
     <img
@@ -206,9 +206,10 @@ From the repository root, with Node.js and npm installed:
 The script builds the extension and copies it into `~/.vscode/extensions`
 (macOS and Linux). Then reload VS Code (*Developer: Reload Window* in the
 Command Palette) and open the repository folder: the extension finds
-`gelbc`, `gelb-run` and `gelb-view` in the checkout by itself. On Windows
-(with GeLB under WSL), install the extension from a `.vsix` package via
-**Extensions → `...` → Install from VSIX...** in VS Code.
+`gelbc`, `gelb-run` and `gelb-view` in the checkout by itself. Prebuilt
+`.vsix` packages are attached to the GitHub releases from 1.1.0 on and can
+be installed via **Extensions → `...` → Install from VSIX...** in VS Code.
+On Windows (with GeLB under WSL), install the `.vsix` package the same way.
 
 The extension highlights the language, lists the compiler's errors in the
 Problems panel when you save, draws the geometry and stencils of a program,
@@ -373,7 +374,7 @@ If you use GeLB for your research, please cite the software release:
 
 > Chirila, D.-B. and Lohmann, G. (2026). *GeLB: A Domain-Specific
 > Language and Compiler for Lattice Boltzmann Simulations* (version
-> 1.0.0) [Software]. Zenodo. https://doi.org/10.5281/zenodo.23592922
+> 1.1.0) [Software]. Zenodo. https://doi.org/10.5281/zenodo.25064119
 
 The paper describing GeLB has been submitted to *SoftwareX*; its
 citation will be added here once it is published. `CITATION.cff` holds
@@ -422,16 +423,6 @@ that (who would have thought that creating a programming language is
 hard?). For the final stages of the implementation, AI agents from
 Anthropic (Claude Code), OpenAI (Codex) and Google (Gemini) were used,
 always with a human at the helm.
-
-### About this history
-
-The commits up to 8 August 2025 are the author's original development
-history, kept unchanged. The commits after that, up to 18 October 2026, are
-a condensed timeline:
-each one gathers the work on one area into a single milestone, dated near
-the time that work was done, with its files in their released form. They
-show how GeLB grew rather than record every change, so bisecting or
-blaming inside that range points to a milestone, not to a day.
 
 ## Contact
 
