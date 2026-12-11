@@ -53,8 +53,8 @@ are byte-identical to those.
 
 | File | Used for |
 |------|----------|
-| `rayleigh_benard_2d_bgk.gelb` | Listing 1 (collision dynamic) + appendix listing; seeded with the same delta-plus-noise initial condition as the MRT program, so it convects at the same Ra |
-| `rayleigh_benard_2d_mrt.gelb` | temperature-snapshot figure, `find_ra_critical.py` |
+| `rayleigh_benard_2d_bgk.gelb` | appendix listing; seeded with the same delta-plus-noise initial condition as the MRT program, so it convects at the same Ra |
+| `rayleigh_benard_2d_mrt.gelb` | Listing 1 (collision dynamic excerpt), temperature-snapshot figure, `find_ra_critical.py` |
 
 ```sh
 # snapshot figure data (Ra = 1e4, six convection cells):

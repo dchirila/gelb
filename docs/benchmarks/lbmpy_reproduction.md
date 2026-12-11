@@ -27,8 +27,8 @@ kernels with its default `-Ofast -DNDEBUG -fPIC -march=native -fopenmp`
 with `gelb-run -F`, which adds `-ffast-math` to GeLB's default
 `-O3 -march=native`.  GeLB's default build keeps strict IEEE semantics so
 that the backends agree bit for bit where the numerical-semantics chapter
-requires it; without `-F` the GeLB rows measure 8 to 18 % lower (ratios
-TGV 1.13 / 1.54 / 1.54, cavity 0.85 / 0.68 / 0.73 on the same machine and
+requires it; without `-F` the GeLB rows measure 1 to 13 % lower (ratios
+TGV 1.01 / 1.37 / 1.70, cavity 0.85 / 0.67 / 0.64 on the same machine and
 day).  The lbmpy venv is built on Python 3.12 (the version
 `install_lbmpy.sh` provisions through uv; the installer prints the exact
 release when it verifies the install).  lbmpy and pystencils are installed

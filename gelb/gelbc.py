@@ -385,7 +385,7 @@ def _run_diagnostics(input_file, define, show_traceback, no_geometry_lint):
         "Accepted for compatibility; the BGK collinearity rewrite"
         " (`x - C*(x - y)` to `(1-C)*x + C*y`) is OFF by default since"
         " it re-associates and has no general error bound (numerical"
-        " semantics chapter). It returns under --associative-math in 1.1."
+        " semantics chapter). It returns under --associative-math in a later release."
     )
 )
 @click.option(

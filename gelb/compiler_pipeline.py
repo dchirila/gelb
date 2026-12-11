@@ -45,7 +45,8 @@ class PipelineOptions:
     capture_ast: Callable[[object, str], None] | None = None
     # Off by default: the collinearity rewrite re-associates and has no
     # general error bound (user manual, Numerical semantics: What the
-    # optimizer promises).  It returns under ``--associative-math`` in 1.1.
+    # optimizer promises).  It returns under ``--associative-math`` in a
+    # later release.
     enable_collinearity_rewrite: bool = False
     enable_scalar_cse: bool = True
     enable_slice_simplify: bool = True
