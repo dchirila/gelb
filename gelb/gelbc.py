@@ -74,7 +74,7 @@ def _check_output_path(option, path, input_file):
 def _write_output(output, code, input_file):
     """The one place that writes generated code."""
     _check_output_path("'-o' / '--output'", output, input_file)
-    with open(output, 'w') as f:
+    with open(output, 'w', encoding='utf-8', newline='\n') as f:
         f.write(code)
     click.echo(f"Generated: {output}")
 
@@ -167,7 +167,20 @@ def _run_diagnostics(input_file, define, show_traceback, no_geometry_lint):
     sys.exit(exit_code)
 
 
-@click.command(context_settings={"help_option_names": ["-h", "--help"]})
+_CXX_DESCRIPTION = 'GELB_CXX (default clang++ on Windows, g++ elsewhere)'
+
+
+class _CompilerCommand(click.Command):
+    def main(self, *args, **kwargs):
+        # Click handles eager options such as --help before calling cli().
+        if sys.platform == 'win32':
+            for stream, original in ((sys.stdout, sys.__stdout__), (sys.stderr, sys.__stderr__)):
+                if stream is original and hasattr(stream, 'reconfigure'):
+                    stream.reconfigure(encoding='utf-8', errors='replace')
+        return super().main(*args, **kwargs)
+
+
+@click.command(cls=_CompilerCommand, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, "--version", prog_name="gelbc",
                       message="%(prog)s %(version)s")
 @click.option(
@@ -447,7 +460,7 @@ def _run_diagnostics(input_file, define, show_traceback, no_geometry_lint):
         " 'auto' (default): ISA- and dimension-aware rule fitted to"
         " cross-machine measurements (May 2026). 1D → SoA;"
         " 2D and 3D → CBT where the program is compiled for AVX-512,"
-        " SoA otherwise.  AVX-512 is detected from ${GELB_CXX:-g++}"
+        f" SoA otherwise.  AVX-512 is detected from {_CXX_DESCRIPTION}"
         " with GELB_CXXFLAGS, or with -march=native when that is unset"
         " or empty; the GELB_HAS_AVX512 env var (1 or 0) overrides the"
         " detection."
@@ -571,7 +584,7 @@ def cli(
             raise click.ClickException(
                 "--storage-layout cbt needs AVX-512 (eight double lanes),"
                 " and gelbc could not confirm that Highway compiles for"
-                " it with ${GELB_CXX:-g++} and GELB_CXXFLAGS (or"
+                f" it with {_CXX_DESCRIPTION} and GELB_CXXFLAGS (or"
                 " -march=native when that is unset or empty).  Use"
                 " --storage-layout auto or soa; when the program will be"
                 " compiled for AVX-512 elsewhere, set GELB_HAS_AVX512=1."

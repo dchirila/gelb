@@ -19,17 +19,20 @@ runs:
         cache-dependency-glob: uv.lock
 
     - name: Name the runner image
+      if: runner.os == 'Linux'
       id: image
       shell: bash
       run: echo "name=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
 
     - name: Restore the apt packages
+      if: runner.os == 'Linux'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/apt/*.deb
         key: apt-${{ steps.image.outputs.name }}-${{ hashFiles('.github/actions/setup/action.yml') }}
 
     - name: Install system dependencies
+      if: runner.os == 'Linux'
       shell: bash
       run: |
         mkdir -p "$RUNNER_TEMP/apt/partial"
@@ -48,6 +51,12 @@ runs:
         path: ~/.m2/repository/org/antlr/antlr4
         key: antlr-jar-${{ hashFiles('uv.lock') }}
 
-    - name: Install project
+    - name: Install project (POSIX)
+      if: runner.os != 'Windows'
       shell: bash
+      run: uv sync --all-extras
+
+    - name: Install project (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
       run: uv sync --all-extras

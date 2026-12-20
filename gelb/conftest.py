@@ -10,7 +10,7 @@ import gelb.utils.config
 
 
 def _ensure_java_on_path():
-    """Mirror the macOS Java auto-detect from ``scripts/regenerate_antlr.sh``.
+    """Make Java available to the ANTLR launcher through PATH.
 
     macOS ships ``/usr/bin/java`` as a stub launcher that exits non-zero
     when no real JDK is installed; without an explicit PATH entry,
@@ -19,12 +19,12 @@ def _ensure_java_on_path():
     present we wire it up automatically so a fresh ``brew install
     openjdk`` is the only setup the user needs.
 
-    No-op on Linux (``java`` is normally on PATH via the distro's
-    alternatives system) and when ``JAVA_HOME`` is already set.
+    Keep a working java on PATH. Otherwise use JAVA_HOME if set, or
+    search common installations on macOS and Windows.
     """
-    if platform.system() != 'Darwin':
-        return
-    if os.environ.get('JAVA_HOME'):
+    system = platform.system()
+    java_home = os.environ.get('JAVA_HOME')
+    if not java_home and system not in ('Darwin', 'Windows'):
         return
     try:
         subprocess.run(['java', '-version'], check=True,
@@ -34,6 +34,25 @@ def _ensure_java_on_path():
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired,
             FileNotFoundError):
         pass
+    if java_home:
+        bin_dir = pathlib.Path(java_home) / 'bin'
+        if (bin_dir / ('java.exe' if system == 'Windows' else 'java')).is_file():
+            os.environ['PATH'] = str(bin_dir) + os.pathsep + os.environ.get('PATH', '')
+        return
+    if system == 'Windows':
+        candidates = []
+        if root := os.environ.get('ProgramFiles'):
+            for pattern in ('Java/*', 'Eclipse Adoptium/*', 'Microsoft/jdk-*', 'Zulu/*'):
+                candidates.extend(pathlib.Path(root).glob(pattern))
+        if local := os.environ.get('LOCALAPPDATA'):
+            candidates.extend(pathlib.Path(local).glob('Programs/Eclipse Adoptium/*'))
+        for home in sorted(candidates, key=lambda p: p.name, reverse=True):
+            if (home / 'bin' / 'java.exe').is_file():
+                os.environ['JAVA_HOME'] = str(home)
+                os.environ['PATH'] = str(home / 'bin') + os.pathsep + os.environ.get('PATH', '')
+                return
+        return
+
     for candidate in ('/opt/homebrew/opt/openjdk',
                       '/usr/local/opt/openjdk'):
         if pathlib.Path(candidate, 'bin', 'java').is_file():

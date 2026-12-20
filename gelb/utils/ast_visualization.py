@@ -8,6 +8,15 @@ of the Abstract Syntax Tree (AST) at various compilation stages.
 
 from pathlib import Path
 import subprocess
+import sys
+
+
+def _status(message):
+    """Keep paths and Graphviz messages printable on legacy output streams."""
+    encoding = getattr(sys.stdout, 'encoding', None)
+    if encoding:
+        message = message.encode(encoding, errors='replace').decode(encoding)
+    print(message)
 
 
 def _get_numbered_stage_name(stage_name):
@@ -73,7 +82,7 @@ def generate_ast_visualization(ast, input_file, ast_output, ast_format, keep_dot
             output_path = output_path.with_suffix(f".{ast_format}")
         
         stage_info = f" (stage: {stage_name})" if stage_name else ""
-        print(f"Generating AST visualization{stage_info}: {output_path}")
+        _status(f"Generating AST visualization{stage_info}: {output_path}")
         
         # Create visualization visitor and generate DOT format
         visitor = ASTVisualizationVisitor()
@@ -84,7 +93,7 @@ def generate_ast_visualization(ast, input_file, ast_output, ast_format, keep_dot
         
         # Write DOT file (temporary)
         dot_file = output_path.with_suffix('.dot')
-        with open(dot_file, 'w') as f:
+        with open(dot_file, 'w', encoding='utf-8', newline='\n') as f:
             f.write(dot_content)
         
         # Use Graphviz to render the image
@@ -95,23 +104,23 @@ def generate_ast_visualization(ast, input_file, ast_output, ast_format, keep_dot
             '-o', str(output_path)
         ]
         
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
         
         if result.returncode == 0:
-            print(f"✅ AST visualization saved to: {output_path}")
-            print(f"📊 AST Statistics: {node_count} nodes, max depth: {max_depth}")
+            _status(f"✅ AST visualization saved to: {output_path}")
+            _status(f"📊 AST Statistics: {node_count} nodes, max depth: {max_depth}")
             # Clean up temporary DOT file unless asked to keep it
             if keep_dot:
-                print(f"📄 DOT file saved at: {dot_file}")
+                _status(f"📄 DOT file saved at: {dot_file}")
             else:
                 dot_file.unlink()
         else:
-            print(f"❌ Graphviz error: {result.stderr}")
-            print(f"DOT file saved at: {dot_file}")
+            _status(f"❌ Graphviz error: {result.stderr}")
+            _status(f"DOT file saved at: {dot_file}")
             
     except ImportError:
-        print("❌ AST visualization module not available (ASTVisualizationVisitor missing from debugging module)")
+        _status("❌ AST visualization module not available (ASTVisualizationVisitor missing from debugging module)")
     except FileNotFoundError:
-        print("❌ Graphviz 'dot' command not found. Please install Graphviz and ensure it's in your PATH.")
+        _status("❌ Graphviz 'dot' command not found. Please install Graphviz and ensure it's in your PATH.")
     except Exception as e:
-        print(f"❌ Error generating AST visualization: {e}")
+        _status(f"❌ Error generating AST visualization: {e}")

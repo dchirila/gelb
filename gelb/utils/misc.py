@@ -7,6 +7,7 @@ import pathlib
 import re
 import os
 import shutil
+import sys
 from importlib.metadata import distributions, version, PackageNotFoundError
 
 from gelb.utils import exceptions
@@ -71,6 +72,15 @@ def ensure_python3_package_is_present(package_name):
     installed_packages = [str(d.metadata['Name']) for d in distributions()]
     if package_name not in installed_packages:
         raise exceptions.GeLBExPython3PackageMissing(package_name)
+
+
+def _antlr4_executable():
+    """Prefer the launcher installed alongside the running interpreter."""
+    for name in ('antlr4.exe', 'antlr4'):
+        launcher = Path(sys.executable).parent / name
+        if launcher.is_file():
+            return str(launcher)
+    return shutil.which('antlr4') or 'antlr4'
 
 
 def invoke_antlr4_tool():
@@ -143,7 +153,7 @@ def invoke_antlr4_tool():
     # appending the grammar's directory components -- without it,
     # `-o gelb/antlr_part/generated_code gelb/antlr_part/grammars/GeLB.g4`
     # would generate into `generated_code/gelb/antlr_part/grammars/`.
-    antlr4_tool_stat = run(["antlr4",
+    antlr4_tool_stat = run([_antlr4_executable(),
                            "-Werror",  # treat warnings as errors
                            "-Dlanguage=Python3",
                            "-no-listener",
@@ -157,6 +167,11 @@ def invoke_antlr4_tool():
     if antlr4_tool_stat.returncode != 0 or not generated:
         shutil.rmtree(scratch_dir, ignore_errors=True)
         raise exceptions.GeLBExAntlr4JavaToolFailed(antlr4_tool_stat)
+    # ANTLR uses the host line separator. Keep tracked files LF on every host.
+    for produced in generated:
+        data = produced.read_bytes()
+        if b'\r\n' in data:
+            produced.write_bytes(data.replace(b'\r\n', b'\n'))
     for produced in generated:
         os.replace(produced, output_dir / produced.name)
     shutil.rmtree(scratch_dir, ignore_errors=True)
