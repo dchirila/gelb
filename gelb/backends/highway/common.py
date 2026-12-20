@@ -13,7 +13,11 @@ from __future__ import annotations
 from gelb.type_table import UnifiedTypeTable as Types
 
 import os
+import struct
+import sys
 from pathlib import Path
+
+from gelb.utils.toolchain import compiler_env, default_cxx
 
 
 # ----------------------------------------------------------------------
@@ -101,6 +105,52 @@ def _positive_int_env(name: str) -> int | None:
     return value if value > 0 else None
 
 
+_RELATION_CACHE = 2
+_FALLBACK_L3 = 32 * 1024 * 1024
+
+
+def _cpu0_l3(records: bytes) -> int | None:
+    """Find the cache covering bit zero of processor group zero."""
+    # SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX header, CACHE_RELATIONSHIP
+    # through GroupCount, then one or more GROUP_AFFINITY entries.
+    cache = struct.Struct('<IIB3xI22xH')
+    affinity = struct.Struct('@PH6x')
+    offset = 0
+    while offset + cache.size <= len(records):
+        relation, size, level, capacity, count = cache.unpack_from(records, offset)
+        end = offset + size
+        if size < cache.size or end > len(records):
+            break
+        if relation == _RELATION_CACHE and level == 3 and capacity:
+            # Older Windows versions have a single mask and no GroupCount.
+            start = offset + cache.size
+            for index in range(count or 1):
+                entry = start + index * affinity.size
+                if entry + affinity.size > end:
+                    break
+                mask, group = affinity.unpack_from(records, entry)
+                if group == 0 and mask & 1:
+                    return capacity
+        offset = end
+    return None
+
+
+def _windows_l3_size_bytes() -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    query = ctypes.WinDLL('kernel32').GetLogicalProcessorInformationEx
+    query.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+    query.restype = wintypes.BOOL
+    length = wintypes.DWORD()
+    query(_RELATION_CACHE, None, ctypes.byref(length))
+    if length.value:
+        buffer = ctypes.create_string_buffer(length.value)
+        if query(_RELATION_CACHE, buffer, ctypes.byref(length)):
+            return _cpu0_l3(buffer.raw[:length.value])
+    return None
+
+
 def _detect_l3_size_bytes() -> int:
     """Detect the host's L3 cache size in bytes.  Used to scale the
     NT-store activation threshold to the machine.  Falls back to
@@ -108,6 +158,8 @@ def _detect_l3_size_bytes() -> int:
 
     Detection order:
       1. ``GELB_L3_SIZE_BYTES`` env var (test / override).
+      On Windows, query the cache serving logical processor 0 and stop.
+      On POSIX, continue with:
       2. ``getconf LEVEL3_CACHE_SIZE`` (POSIX standard, fast,
          returns bytes directly).
       3. ``/sys/devices/system/cpu/cpu0/cache/index3/size`` (Linux
@@ -120,6 +172,12 @@ def _detect_l3_size_bytes() -> int:
     value = _positive_int_env('GELB_L3_SIZE_BYTES')
     if value is not None:
         return value
+
+    if sys.platform == 'win32':
+        try:
+            return _windows_l3_size_bytes() or _FALLBACK_L3
+        except (AttributeError, OSError):
+            return _FALLBACK_L3
 
     # 2. getconf
     try:
@@ -157,7 +215,7 @@ def _detect_l3_size_bytes() -> int:
         pass
 
     # Conservative fallback for a representative Zen4 L3.
-    return 32 * 1024 * 1024
+    return _FALLBACK_L3
 
 
 # Preprocessed with the build's compiler and flags, this fails
@@ -176,7 +234,7 @@ _AVX3_PROBE = b'''#include "hwy/detect_targets.h"
 
 
 def _detect_avx512_available() -> bool:
-    """Return True iff ``GELB_CXX`` (default ``g++``) with
+    """Return True iff ``GELB_CXX`` (clang++ on Windows, g++ elsewhere by default) with
     ``GELB_CXXFLAGS`` (default ``-march=native``) compiles Highway for
     AVX-512 (eight double lanes).
 
@@ -238,14 +296,14 @@ def _detect_avx512_available() -> bool:
     # 2. Compiler probe.
     # As in gelb-run: an empty GELB_CXX or GELB_CXXFLAGS counts as
     # unset, and the flags are split on whitespace.
-    cxx = os.environ.get('GELB_CXX') or 'g++'
+    cxx = default_cxx()
     highway = Path(__file__).resolve().parents[3] / 'third_party' / 'highway'
     if (highway / 'hwy' / 'detect_targets.h').is_file():
         try:
             flags = (os.environ.get('GELB_CXXFLAGS') or '-march=native').split()
             probe = subprocess.run(
-                [cxx, *flags, f'-I{highway}', '-x', 'c++', '-E',
-                 '-o', os.devnull, '-'],
+                [cxx, *flags, f'-I{highway}', '-x', 'c++', '-E', '-'],
+                env=compiler_env(cxx),
                 input=_AVX3_PROBE, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=10)
             result = probe.returncode == 0
