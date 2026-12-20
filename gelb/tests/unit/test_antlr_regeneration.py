@@ -45,6 +45,21 @@ def test_a_failed_tool_run_leaves_the_generated_files_in_place(generated_dir, mo
     assert not list(generated_dir.glob(".antlr4_tmp_*"))
 
 
+def test_generated_files_are_installed_with_lf(generated_dir, monkeypatch):
+    names = (*_GENERATED, "GeLB.tokens")
+
+    def writing_tool(args, cwd, **_kwargs):
+        scratch = misc.pathlib.Path(cwd) / args[args.index("-o") + 1]
+        for name in names:
+            (scratch / name).write_bytes(b"first\r\nsecond\r\n")
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(misc, "run", writing_tool)
+    misc.invoke_antlr4_tool()
+    for name in names:
+        assert (generated_dir / name).read_bytes() == b"first\nsecond\n"
+
+
 def test_a_successful_run_replaces_the_files_only_from_its_own_output(generated_dir, monkeypatch):
     def writing_tool(args, cwd, **_kwargs):
         scratch = misc.pathlib.Path(cwd) / args[args.index("-o") + 1]
