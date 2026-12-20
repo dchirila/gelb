@@ -3,6 +3,7 @@ import copy
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -187,7 +188,34 @@ def test_reproducibility_skip_and_intent_to_add(tmp_path):
     assert value.needs_reproducibility(value.changed_files(tmp_path, 'HEAD'))
 
 
-def test_structural_emission_and_candidate_syntax(tmp_path):
+def test_structural_emission_and_candidate_syntax(tmp_path, monkeypatch):
+    if os.name == 'nt':
+        from gelb.utils.toolchain import compiler_env, default_cxx, ucrt64_root
+
+        cxx = default_cxx()
+        include = ucrt64_root() / 'include'
+        provisioned = (Path(cxx).is_file() or shutil.which(cxx)) and include.is_dir()
+
+        # Supply the native include path in place of the POSIX config scripts.
+        def includedir(command, **kwargs):
+            assert command in (['nc-config', '--includedir'], ['nf-config', '--includedir'])
+            return str(include)
+
+        def run(command, **kwargs):
+            if provisioned:
+                return subprocess.run(command, env=compiler_env(cxx), **kwargs)
+
+            # Without a toolchain, exercise the command and exit status handling.
+            assert command == [
+                cxx, '-std=c++17', '-fopenmp', '-march=native', '-fsyntax-only',
+                '-I', str(ROOT / 'third_party/highway'), '-I', str(ROOT / 'gelb/backends'),
+                '-I', str(include), str(path.resolve()),
+            ]
+            status = {text: 0, 'this is a syntax error;': 1}[path.read_text()]
+            return subprocess.CompletedProcess(command, status, stderr='')
+
+        monkeypatch.setattr(emission, 'subprocess', NS(check_output=includedir, run=run))
+        monkeypatch.setenv('GELB_CXX', cxx)
     base, candidate = tmp_path / 'base', tmp_path / 'candidate'
     text = 'void f() { double g__gelb_cse_0 = 1.; double y = g__gelb_cse_0; }'
     for directory in (base, candidate):
@@ -211,6 +239,55 @@ def test_structural_emission_and_candidate_syntax(tmp_path):
     assert (base / 'sample.cpp').read_text() == text
 
 
+def _git_bash():
+    git = shutil.which('git')
+    if not git:
+        raise FileNotFoundError('Git for Windows is required on PATH to locate Git Bash')
+    for root in Path(git).resolve().parents:
+        for directory in ('bin', 'usr/bin'):
+            bash = root / directory / 'bash.exe'
+            if bash.is_file():
+                return bash
+    raise FileNotFoundError(f'Could not locate Git Bash for {git}')
+
+
+@pytest.mark.parametrize('git_dir', ['cmd', 'mingw64/bin', 'ucrt64/bin', 'bin'])
+@pytest.mark.parametrize('bash_dir', ['bin', 'usr/bin'])
+def test_git_bash_layout(tmp_path, monkeypatch, git_dir, bash_dir):
+    git = tmp_path / git_dir / 'git.exe'
+    bash = tmp_path / bash_dir / 'bash.exe'
+    for tool in (git, bash):
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.touch()
+    monkeypatch.setattr(shutil, 'which', lambda _: str(git))
+    assert _git_bash() == bash.resolve()
+
+
+def test_missing_git(monkeypatch):
+    monkeypatch.setattr(shutil, 'which', lambda _: None)
+    with pytest.raises(FileNotFoundError, match='Git for Windows'):
+        _git_bash()
+
+
+def _bash_command():
+    if os.name == 'nt':
+        # An existing checkout may still have CRLF shell scripts.
+        return [str(_git_bash()), '-o', 'igncr']
+    return ['bash']
+
+
+def _write_uv_stub(bin_dir, stub):
+    uv = bin_dir / 'uv'
+    if os.name == 'nt':
+        # A shell launcher handles interpreter paths containing spaces.
+        (bin_dir / 'stub.py').write_text(stub, encoding='utf-8')
+        script = f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$(dirname "$0")/stub.py" "$@"\n'
+    else:
+        script = '#!' + sys.executable + '\n' + stub
+    uv.write_text(script, encoding='utf-8', newline='\n')
+    uv.chmod(0o755)
+
+
 # A command stub isolates shell orchestration; the helpers above exercise the
 # actual guard logic, and integration runs exercise the real compiler drivers.
 STUB = '''import json, os, pathlib, sys
@@ -232,16 +309,14 @@ if os.environ.get('FAIL_COMMAND', 'unused') in args: sys.exit(1)
 def test_shell_skip_verdicts_and_independent_routing(tmp_path, skip, stage, fail):
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
-    uv = bin_dir / 'uv'
-    uv.write_text('#!' + sys.executable + '\n' + STUB)
-    uv.chmod(0o755)
+    _write_uv_stub(bin_dir, STUB)
     snapshots = tmp_path / 'snapshots'
     for variant in emission.VARIANTS:
         (snapshots / variant).mkdir(parents=True)
     out, commands = tmp_path / 'out', tmp_path / 'commands.jsonl'
     env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ['PATH'], COMMAND_LOG=str(commands),
                FAIL_COMMAND='check-runners' if fail else 'unused', REPRO='RUN' if fail else 'SKIP')
-    result = subprocess.run(['bash', str(ROOT / 'scripts/run_refactor_gate.sh'), '--tree', str(ROOT),
+    result = subprocess.run([*_bash_command(), str(ROOT / 'scripts/run_refactor_gate.sh'), '--tree', str(ROOT),
         '--base', 'HEAD', '--snapshots', str(snapshots), '--baseline-values', str(snapshots),
         '--out', str(out), skip, '--allow-emission-changed', 'emission.gelb',
         '--allow-value-changed', 'value.gelb', '--emission-mode', 'structural'], env=env, capture_output=True, text=True)
@@ -267,16 +342,14 @@ def test_shell_skip_verdicts_and_independent_routing(tmp_path, skip, stage, fail
             if 'compare-baseline' in call:
                 assert 'value.gelb' in call and 'emission.gelb' not in call
             if 'syntax' in call:
-                assert str(out / 'emissions') in call[call.index('-o') + 1]
+                assert (out / 'emissions').as_posix() in Path(call[call.index('-o') + 1]).as_posix()
         assert 'integration-ci49:' in (out / 'timings.txt').read_text()
 
 
 def shell_fixture(tmp_path, *, layout='', extra=(), stub=STUB, env_extra=None):
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
-    uv = bin_dir / 'uv'
-    uv.write_text('#!' + sys.executable + '\n' + stub)
-    uv.chmod(0o755)
+    _write_uv_stub(bin_dir, stub)
     snapshots = tmp_path / 'snapshots'
     for variant in emission.VARIANTS:
         (snapshots / (layout + variant)).mkdir(parents=True)
@@ -284,7 +357,7 @@ def shell_fixture(tmp_path, *, layout='', extra=(), stub=STUB, env_extra=None):
     env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ['PATH'], COMMAND_LOG=str(commands))
     env.pop('GIT_CEILING_DIRECTORIES', None)
     env.update(env_extra or {})
-    result = subprocess.run(['bash', str(ROOT / 'scripts/run_refactor_gate.sh'), '--tree', str(ROOT),
+    result = subprocess.run([*_bash_command(), str(ROOT / 'scripts/run_refactor_gate.sh'), '--tree', str(ROOT),
         '--base', 'HEAD', '--snapshots', str(snapshots), '--baseline-values', str(snapshots),
         '--out', str(out), *extra], env=env, capture_output=True, text=True)
     calls = [json.loads(line) for line in commands.read_text().splitlines()]
@@ -306,7 +379,7 @@ def test_shell_parallel_worker_limits(tmp_path, monkeypatch, jobs, omp, cores, r
     rows = [f'{core % 2},{core // 2}' for core in range(cores or 0)] * 2
     lscpu.write_text('#!/bin/sh\n' + (
         f"printf '%s\\n' '#CORE,SOCKET' {' '.join(rows)}\n"
-        if cores is not None else 'exit 1\n'))
+        if cores is not None else 'exit 1\n'), newline='\n')
     lscpu.chmod(0o755)
     monkeypatch.setenv('PATH', str(topology_bin) + os.pathsep + os.environ['PATH'])
     result, _, calls = shell_fixture(tmp_path, extra=('--jobs', str(jobs), '--omp-threads', str(omp)),
@@ -314,7 +387,7 @@ def test_shell_parallel_worker_limits(tmp_path, monkeypatch, jobs, omp, cores, r
     assert result.returncode == 0, result.stderr
 
     def pytest_call(path):
-        call, = [c for c in calls if 'pytest' in c and c[-1].endswith(path)]
+        call, = [c for c in calls if 'pytest' in c and Path(c[-1]).as_posix().endswith(path)]
         return call
 
     unit = pytest_call('/tests/unit')
@@ -327,7 +400,7 @@ def test_shell_parallel_worker_limits(tmp_path, monkeypatch, jobs, omp, cores, r
             assert call[call.index('-j') + 1] == str(max(jobs, 16))
         elif 'syntax' in call:
             assert call[call.index('-j') + 1] == str(min(jobs, 16))
-        elif 'record' in call and '/values/' in call[call.index('--out') + 1]:
+        elif 'record' in call and '/values/' in Path(call[call.index('--out') + 1]).as_posix():
             assert call[call.index('-j') + 1] == str(min(jobs, 12))
             assert call[call.index('--omp-threads') + 1] == str(omp)
 
@@ -340,7 +413,12 @@ def test_shell_snapshot_directory_layouts(tmp_path, layout):
     assert len(comparisons) == len(emission.VARIANTS)
     for call in comparisons:
         variant = call[call.index('--variant') + 1]
-        assert call[call.index('-o') + 1] == str(tmp_path / 'snapshots' / (layout + variant))
+        actual = call[call.index('-o') + 1]
+        expected = tmp_path / 'snapshots' / (layout + variant)
+        if os.name == 'nt':
+            assert Path(actual) == expected
+        else:
+            assert actual == str(expected)
 
 
 def test_shell_fuzz_baseline_forwards_only_header_allowance(tmp_path):
@@ -354,7 +432,7 @@ def test_shell_fuzz_baseline_forwards_only_header_allowance(tmp_path):
     assert len(comparisons) == 4
     for call in comparisons:
         assert call[call.index('--allow-changed-headers') + 1] == value.HEADERS[0]
-        if str(out / 'fuzz') in call[call.index('--candidate') + 1]:
+        if (out / 'fuzz').as_posix() in Path(call[call.index('--candidate') + 1]).as_posix():
             assert '--allow-changed' not in call
 
 
@@ -368,8 +446,13 @@ def test_shell_out_inside_long_git_path_keeps_temporary_tests_outside_git(tmp_pa
     nested.mkdir()
     stub = STUB + '''
 if args[:2] == ['run', 'pytest']:
-    assert len(os.environ['TMPDIR']) < 50, os.environ['TMPDIR']
-    if args[-1].endswith('/unit'):
+    tmpdir = os.environ['TMPDIR']
+    if os.name == 'nt':
+        # Measure the gate's path in Git Bash, which expands /tmp for native children.
+        import subprocess
+        tmpdir = subprocess.check_output(['cygpath', '-u', tmpdir], text=True).strip()
+    assert len(tmpdir) < 50, tmpdir
+    if pathlib.Path(args[-1]).as_posix().endswith('/unit'):
         import subprocess
         code = subprocess.call([sys.executable, '-m', 'pytest', '-q',
             'gelb/tests/unit/test_bench_common.py::test_commit_sha_falls_back_outside_git_repo',
